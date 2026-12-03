@@ -8,7 +8,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "types": ["vite/client", "chrome"]
+    "types": ["vite/client", "chrome", "node"]
   },
   "include": ["extension/src", "server/src", "tests", "extension/vite.config.ts"]
 }

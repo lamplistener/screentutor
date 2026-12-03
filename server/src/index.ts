@@ -86,8 +86,12 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
   let full = '';
   const decoder = new TextDecoder();
   let buffer = '';
-  for await (const chunk of upstream.body) {
-    buffer += decoder.decode(chunk, { stream: true });
+  const reader = upstream.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const chunkText = decoder.decode(value, { stream: true });
+    buffer += chunkText;
     for (const line of buffer.split('\n')) {
       if (!line.startsWith('data:')) continue;
       const payload = line.slice(5).trim();
