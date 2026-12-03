@@ -684,10 +684,8 @@ export class Player {
       viewport: { w: window.innerWidth, h: window.innerHeight }
     };
     const drawRects = clipRectsToViewport(rects, ctx.viewport);
-    if (drawRects.length === 0) return; // fully off-screen — keep what's there
-    const opacity = (reg.node as SVGElement | HTMLElement).style.opacity;
-    const parent = reg.node.parentNode;
-    reg.node.remove();
+    // fully off-screen — keep what's there (no touch)
+    if (drawRects.length === 0) return;
     let node: Element | null = null;
     try {
       switch (reg.action.type) {
@@ -720,19 +718,31 @@ export class Player {
       devLog('re-render draw failed:', e);
       node = null;
     }
-    if (node && parent) {
-      // replace in the same group (keep fade tier); instant appear, no
-      // draw-on replay — the stroke already exists on screen
-      parent.appendChild(node);
-      const group = this.groups.find((g) => g.nodes.includes(reg.node));
-      if (group) {
-        const gi = group.nodes.indexOf(reg.node);
-        group.nodes[gi] = node;
+    // ATOMIC SWAP — never remove the old node before the new one exists.
+    // A null/failed redraw (e.g. the clipped rect shrank below a renderer's
+    // minimum) used to leave the annotation REMOVED: the regression where the
+    // scroll-attach ellipse vanished. Keeping the old node means the next
+    // frame simply re-attempts when the target is drawable again.
+    if (!node) return;
+    const opacity = (reg.node as SVGElement | HTMLElement).style.opacity;
+    const parent = reg.node.parentNode;
+    const nextSibling = reg.node.nextSibling; // preserve z-order among annotations
+    reg.node.remove();
+    if (parent) {
+      try {
+        parent.insertBefore(node, nextSibling);
+      } catch {
+        parent.appendChild(node);
       }
-      (node as SVGElement | HTMLElement).style.opacity = opacity || '1';
-      const ri = this.registrations.indexOf(reg);
-      if (ri >= 0) this.registrations[ri] = { ...reg, node, lastRects: rects };
     }
+    const group = this.groups.find((g) => g.nodes.includes(reg.node));
+    if (group) {
+      const gi = group.nodes.indexOf(reg.node);
+      group.nodes[gi] = node;
+    }
+    (node as SVGElement | HTMLElement).style.opacity = opacity || '1';
+    const ri = this.registrations.indexOf(reg);
+    if (ri >= 0) this.registrations[ri] = { ...reg, node, lastRects: rects };
   }
 
   private reclampCard(reg: Registration): void {
