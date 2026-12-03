@@ -68,7 +68,7 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
     },
     body: JSON.stringify({
       model: MODEL,
-      max_tokens: 2000,
+      max_tokens: 4000,
       stream: true,
       system: SYSTEM_PROMPT,
       messages: [{ role: 'user', content: userContent }]
