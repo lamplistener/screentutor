@@ -621,24 +621,27 @@ export class Player {
       }
       if (!reg.target) continue;
       const rawRects = this.safeTarget(reg.target)?.rects || null;
-      // clip before compare AND redraw — partially visible targets track their
-      // visible portion; fully off-screen ones become empty -> recover/fade
-      const rects = rawRects ? clipRectsToViewport(rawRects, { w: window.innerWidth, h: window.innerHeight }) : null;
-      if (!rects || rects.length === 0) {
-        // anchor gone or scrolled away — re-resolve by REMEMBERED TEXT before
+      if (!rawRects || rawRects.length === 0) {
+        // anchor GONE from the DOM — re-resolve by remembered text before
         // giving up (section 8.5 virtualized-lists rule)
         if (this.recoverRegistration(reg)) continue;
         this.fadeOutRegistration(reg);
         this.registrations.splice(i, 1);
         continue;
       }
-      const newUnion = unionRects(rects);
+      // target merely OFF-SCREEN (scrolled away): keep the ink exactly where
+      // it is — it re-anchors when the target scrolls back into view. This is
+      // NOT a resolve miss; fading here killed long-lived annotations whenever
+      // the page scrolled them out mid-lesson (the path-draw E2E flake).
+      const clipped = clipRectsToViewport(rawRects, { w: window.innerWidth, h: window.innerHeight });
+      if (clipped.length === 0) continue;
+      const newUnion = unionRects(clipped);
       const oldUnion = reg.lastRects ? unionRects(reg.lastRects) : null;
       const changed = !newUnion || !oldUnion || !rectsEqual(newUnion, oldUnion);
       if (changed && now - reg.lastRedrawAt >= REDRAW_THROTTLE_MS) {
         reg.lastRedrawAt = now;
-        reg.lastRects = rects;
-        this.redraw(reg, rects);
+        reg.lastRects = clipped;
+        this.redraw(reg, clipped);
       }
     }
   }
