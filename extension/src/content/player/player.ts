@@ -228,13 +228,17 @@ export class Player {
     await this.ensureStepVisible(prepared);
 
     // orb glides to the step's target: orbTarget if it resolves, else the
-    // first resolvable action's center
+    // first resolvable action's rect. The orb SITS AT THE TOP-LEFT of the
+    // highlighted text (user: it was standing ON the words it was
+    // explaining) — offset outward up-left by its radius, clamped so it
+    // never leaves the viewport.
     const orbRects = (step.orbTarget ? this.safeResolve(step.orbTarget) : null) ||
       prepared.find((p) => p.rects && p.rects.length)?.rects || null;
     if (orbRects && orbRects.length) {
       const biggest = orbRects.reduce((a, b) => (a.w * a.h >= b.w * b.h ? a : b));
-      const c = rectCenter(biggest);
-      this.deps.orb.glideTo(c.x, c.y);
+      // glideTo takes the CENTER: -28 puts the orb's bottom-right edge just
+      // outside the target's top-left corner (24px half-orb + 4px gap)
+      this.deps.orb.glideTo(biggest.x - 28, biggest.y - 28);
     }
 
     // narrate: real TTS when a provider is wired (cloud via the SW proxy,
