@@ -75,6 +75,9 @@ export class Player {
   private pageMap: PageMap | null = null;
   private readonly tts: TtsProvider | null;
   private currentUtterance: TtsUtterance | null = null;
+  /** Pre-synthesized next-step audio (keyed by queue index): step N+1's voice
+   * is ready the moment step N ends — no network pause between steps. */
+  private prefetches = new Map<number, Promise<TtsUtterance | null>>();
   private rafId = 0;
   private mutationObserver: MutationObserver | null = null;
   private mutationDebounce = 0;
@@ -162,6 +165,7 @@ export class Player {
     this.running = true;
     this.idx = 0;
     this.groups = [];
+    this.prefetches.clear(); // stale utterances from a previous lesson never play
     this.setState('preparing');
     this.deps.orb.setState('thinking');
     void this.run();
@@ -239,21 +243,13 @@ export class Player {
     this.deps.caption.show('');
 
     let duration = Math.max(2400, words.length * 260);
-    const provider = this.tts;
     let utter: TtsUtterance | null = null;
-    if (provider) {
-      try {
-        utter = await provider.synthesize(step.narration, this.idx);
-      } catch (e) {
-        devLog('tts synthesis failed, falling back to timed caption:', e);
-        utter = null;
-      }
-      if (this.stateValue === 'interrupted') {
-        if (utter) utter.stop();
-        return;
-      }
-      if (utter) duration = Math.max(duration, utter.durationEstimateMs);
+    utter = await this.getUtterance(this.idx, step.narration);
+    if (this.stateValue === 'interrupted') {
+      if (utter) utter.stop();
+      return;
     }
+    if (utter) duration = Math.max(duration, utter.durationEstimateMs);
 
     const drawable = prepared.filter(
       (p) => p.rects || p.action.type === 'clear' || p.action.type === 'diagram'
@@ -271,6 +267,10 @@ export class Player {
       });
       this.currentUtterance = utter;
       utter.play();
+      // pre-synthesize the NEXT step while this one speaks — when the next
+      // step is already streamed, its audio is ready on end (no pause)
+      const nextStep = this.queue[this.idx + 1];
+      if (nextStep) this.prefetchNext(this.idx + 1, nextStep.narration);
       await Promise.race([ended, this.sleep(duration + TTS_SAFETY_PAD_MS)]);
       utter.stop();
       this.currentUtterance = null;
@@ -278,7 +278,9 @@ export class Player {
       this.revealWords(words, duration);
       await this.sleep(duration);
     }
-    if (this.stateValue === 'interrupted') return;
+    // TS narrowed stateValue after the pre-TTS check, but interrupt() can run
+    // DURING the awaited playback race — re-read without the narrowing
+    if ((this.stateValue as PlayerState) === 'interrupted') return;
     this.deps.caption.hide();
     this.deps.orb.setState('thinking');
 
@@ -402,6 +404,41 @@ export class Player {
     try {
       return resolveTarget(target, this.anchorCtx);
     } catch {
+      return null;
+    }
+  }
+
+  /** Pre-synthesis: one step ahead, keyed by queue index. Stale entries
+   * (interrupt/new question) are dropped by clearing the map in startRun/
+   * interrupt, and a finished prefetch for an old index self-removes. */
+  private prefetchNext(stepIndex: number, narration: string): void {
+    if (!this.tts || this.prefetches.has(stepIndex)) return;
+    const pending = this.tts
+      .synthesize(narration, stepIndex)
+      .catch(() => null);
+    this.prefetches.set(stepIndex, pending);
+    void pending.then(() => {
+      if (stepIndex < this.idx) this.prefetches.delete(stepIndex);
+    });
+  }
+
+  /** The utterance for a step: the pre-synthesized one when it exists, else
+   * synthesize now. Falls back to null (timed fake caption) on any failure. */
+  private async getUtterance(stepIndex: number, narration: string): Promise<TtsUtterance | null> {
+    if (!this.tts) return null;
+    const pending = this.prefetches.get(stepIndex);
+    if (pending) {
+      this.prefetches.delete(stepIndex);
+      try {
+        return await pending;
+      } catch {
+        return null;
+      }
+    }
+    try {
+      return await this.tts.synthesize(narration, stepIndex);
+    } catch (e) {
+      devLog('tts synthesis failed, falling back to timed caption:', e);
       return null;
     }
   }
@@ -820,6 +857,7 @@ export class Player {
       }
       this.currentUtterance = null;
     }
+    this.prefetches.clear(); // in-flight synthesis results are discarded
     this.clearDrawings();
     this.queue = [];
     this.idx = 0;
