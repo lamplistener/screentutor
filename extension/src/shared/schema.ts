@@ -56,13 +56,45 @@ export const LessonRequest = z.object({
 export type LessonRequest = z.infer<typeof LessonRequest>;
 
 // --- cross-context messages (validated on receipt) ---
+// The full protocol lives HERE (single source of truth); shared/messages.ts
+// is the typed protocol layer re-exporting these + helper senders.
+const LessonContext = z.object({
+  pageMap: z.array(z.object({
+    id: z.string(),
+    tag: z.string(),
+    text: z.string().max(200).optional(),
+    rect: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+    kind: z.enum(['text', 'image', 'chart', 'control'])
+  })).max(150),
+  viewport: z.tuple([z.number(), z.number()]),
+  url: z.string(),
+  title: z.string().max(200),
+  // password-field / credential-hint rects to mask out of the screenshot
+  // (brief section 14 privacy rule)
+  redactRects: z.array(z.tuple([z.number(), z.number(), z.number(), z.number()])).max(50).default([])
+});
+
 export const Msg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('TOGGLE_ORB') }),
-  z.object({ type: z.literal('ASK'), question: z.string().min(1).max(500) }),
+  z.object({ type: z.literal('ASK'), question: z.string().min(1).max(500),
+    context: LessonContext.optional() }), // SW pulls via REQUEST_LESSON_CONTEXT when absent
+  z.object({ type: z.literal('REQUEST_LESSON_CONTEXT') }),
+  z.object({ type: z.literal('LESSON_CONTEXT'), context: LessonContext }),
   z.object({ type: z.literal('LESSON_STEP'), step: Step }),
   z.object({ type: z.literal('LESSON_DONE') }),
   z.object({ type: z.literal('LESSON_ERROR'), error: z.string().max(300) }),
   z.object({ type: z.literal('INTERRUPT') }),
-  z.object({ type: z.literal('CAPTURE') })
+  z.object({ type: z.literal('CAPTURE') }),
+  z.object({ type: z.literal('CAPTURE_REPLY'), ok: z.boolean(),
+    base64: z.string().optional(), width: z.number().optional(), height: z.number().optional(),
+    error: z.string().max(200).optional() }),
+  z.object({ type: z.literal('STT_START') }),
+  z.object({ type: z.literal('STT_STOP') }),
+  z.object({ type: z.literal('STT_RESULT'), transcript: z.string().max(500), final: z.boolean() }),
+  z.object({ type: z.literal('STT_ERROR'), error: z.string().max(200) }),
+  z.object({ type: z.literal('GET_STATE') }),
+  z.object({ type: z.literal('STATE'), state: z.enum(['idle', 'preparing', 'playing', 'done', 'interrupted']),
+    detail: z.string().max(200).optional() })
 ]);
 export type Msg = z.infer<typeof Msg>;
+export type LessonContext = z.infer<typeof LessonContext>;
