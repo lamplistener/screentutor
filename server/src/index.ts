@@ -107,11 +107,45 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
     return res.end();
   }
 
-  // Aggregate upstream text deltas, then split the full reply into NDJSON
-  // step lines ourselves (robust against upstream SSE framing quirks).
-  let full = '';
+  // TRUE STREAMING: parse the upstream SSE incrementally, and emit each
+  // schema-valid Step the moment its JSON object completes — the extension's
+  // 20s first-step timeout requires the first step within seconds, but the
+  // vision model takes 60-200s for the FULL reply. Aggregate-then-emit is
+  // fatal; incremental brace-matched emission is the fix.
+  let text = '';
   const decoder = new TextDecoder();
   let buffer = '';
+  const emitValidLines = async (chunk: string) => {
+    text += chunk;
+    // extract every complete top-level {...} object from the accumulated text
+    for (;;) {
+      const start = text.indexOf('{');
+      if (start < 0) { text = ''; return; }
+      let depth = 0, inStr = false, esc = false, end = -1;
+      for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (esc) { esc = false; continue; }
+        if (ch === '\\') { esc = true; continue; }
+        if (ch === '"') inStr = !inStr;
+        if (inStr) continue;
+        if (ch === '{') depth++;
+        else if (ch === '}') { depth--; if (depth === 0) { end = i + 1; break; } }
+      }
+      if (end < 0) { text = text.slice(start); return; } // wait for more
+      const candidate = text.slice(start, end).trim();
+      text = text.slice(end);
+      if (!candidate) continue;
+      let obj: unknown;
+      try { obj = JSON.parse(candidate); } catch { continue; } // skip bad
+      const v = LessonStreamLine.safeParse(obj);
+      if (!v.success) continue;
+      if ('done' in v.data) { doneSeen = true; return; }
+      writeLine(res, v.data);
+      sent++;
+    }
+  };
+  let doneSeen = false;
+  let sent = 0;
   const reader = upstream.body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
@@ -126,30 +160,19 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
         const evt = JSON.parse(payload);
         // OpenAI-compatible SSE: choices[0].delta.content
         const delta = evt.choices && evt.choices[0] && evt.choices[0].delta;
-        if (delta && typeof delta.content === 'string') full += delta.content;
+        if (delta && typeof delta.content === 'string') await emitValidLines(delta.content);
       } catch { /* partial SSE line, wait for more */ }
     }
     buffer = buffer.slice(buffer.lastIndexOf('\n') + 1);
   }
-
-  // emit only schema-valid lines
-  let sent = 0;
-  for (const line of full.split('\n')) {
-    const trimmed = line.trim().replace(/^```(?:json)?/, '').replace(/```$/, '').trim();
-    if (!trimmed) continue;
-    let obj: unknown;
-    try { obj = JSON.parse(trimmed); } catch { continue; } // skip bad lines
-    const v = LessonStreamLine.safeParse(obj);
-    if (!v.success) continue;
-    if ('done' in v.data) break;
-    writeLine(res, v.data);
-    sent++;
-  }
-  writeLine(res, { done: true });
+  // flush anything complete left in the tail
+  await emitValidLines('');
+  if (!doneSeen) writeLine(res, { done: true });
   res.end();
 }
 
 const server = createServer(async (req, res) => {
+  console.log(new Date().toISOString().slice(11, 19), req.method, req.url);
   res.setHeader('Content-Type', 'application/x-ndjson');
   if (req.method === 'GET' && req.url === '/health') {
     res.setHeader('Content-Type', 'application/json');

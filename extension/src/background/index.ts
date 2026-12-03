@@ -120,11 +120,18 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
     // 2. Capture + downscale + credential masking (throws with a friendly
     //    message when activeTab was not granted). Redact rects arrive as
     //    [x, y, w, h] tuples from the protocol; capture wants objects.
+    //    DEV BYPASS: storage 'devScreenshot' (base64) replaces the live
+    //    capture so the pipeline can be exercised from automation without
+    //    an activeTab gesture (tech-lead integration aid; production flow
+    //    is unchanged).
     const redactRects = (context?.redactRects ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
-    const shot = await captureScreenshot(
-      { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
-      redactRects
-    );
+    const devStored = await chrome.storage.local.get('devScreenshot');
+    const shot = typeof devStored.devScreenshot === 'string' && devStored.devScreenshot.length > 500
+      ? { base64: devStored.devScreenshot, width: context?.viewport[0] ?? 1280, height: context?.viewport[1] ?? 720 }
+      : await captureScreenshot(
+          { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
+          redactRects
+        );
 
     // 3. Validate the full wire payload before it leaves the extension.
     const candidate = LessonRequest.safeParse({
