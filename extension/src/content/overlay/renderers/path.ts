@@ -2,7 +2,7 @@
 // the owner element's box) mapped to px, Catmull-Rom smoothed, roughjs curve,
 // drawn on slowly so it reads as tracing (sections 8.4 / 11).
 import { catmullRom, type Rect } from '../../layout';
-import { oneRect, strokeGroup, type RenderCtx } from './common';
+import { oneRect, renderSettings, strokeGroup, type RenderCtx } from './common';
 
 export function drawPath(
   ctx: RenderCtx,
@@ -18,7 +18,7 @@ export function drawPath(
   const smooth = catmullRom(px, 14);
   return strokeGroup(ctx, (rc, g) => {
     g.appendChild(rc.curve(smooth, {
-      stroke: '#5b3fd1',
+      stroke: renderSettings.ink,
       strokeWidth: 3.5,
       roughness: 1.1,
       bowing: 0.8

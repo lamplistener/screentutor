@@ -6,10 +6,35 @@ import type { RoughSVG } from 'roughjs/bin/svg';
 import type { Rect, Viewport } from '../../layout';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
-export const INK = '#5b3fd1';
-export const HIGHLIGHT_FILL = 'rgba(120, 90, 255, 0.25)';
 export const BADGE_FILL = '#3a5bf0';
 export const BADGE_STROKE = '#2743b8';
+
+/** Options-configurable rendering settings (INTEGRATION.md #3: read
+ * inkColor/fadeOpacity from chrome.storage). Ink + highlight default per the
+ * brief; the fade floor is the previous-steps opacity (section 11). */
+export const renderSettings = {
+  ink: '#5b3fd1',
+  highlight: 'rgba(120, 90, 255, 0.25)',
+  fadeOld: '0.35'
+};
+
+export interface RenderSettingsInput {
+  inkColor?: string;
+  fadeOpacity?: number;
+}
+
+export function applyRenderSettings(input: RenderSettingsInput): void {
+  try {
+    if (typeof input.inkColor === 'string' && /^#[0-9a-f]{3,8}$/i.test(input.inkColor.trim())) {
+      renderSettings.ink = input.inkColor.trim();
+    }
+    if (typeof input.fadeOpacity === 'number' && input.fadeOpacity >= 0 && input.fadeOpacity <= 1) {
+      renderSettings.fadeOld = String(input.fadeOpacity);
+    }
+  } catch {
+    /* settings are best-effort */
+  }
+}
 
 export interface RenderCtx {
   svg: SVGSVGElement;

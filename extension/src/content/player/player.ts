@@ -19,7 +19,8 @@ import { drawDiagram } from '../overlay/renderers/diagram';
 import { drawHighlight } from '../overlay/renderers/highlight';
 import { drawLabel } from '../overlay/renderers/label';
 import { drawPath } from '../overlay/renderers/path';
-import { devLog, ensureHaloFilter, type RenderCtx } from '../overlay/renderers/common';
+import { devLog, ensureHaloFilter, renderSettings, type RenderCtx } from '../overlay/renderers/common';
+import { createTtsProvider, type TtsProvider, type TtsUtterance } from '../voice/tts';
 
 export type PlayerState = 'idle' | 'preparing' | 'playing' | 'done' | 'interrupted';
 
@@ -31,6 +32,9 @@ export interface PlayerDeps {
     setState(s: 'idle' | 'thinking' | 'speaking'): void;
   };
   caption: { show(w: string): void; hide(): void };
+  /** Real voice when provided (cloud via the SW, local fallback). Absent ->
+   * the timed fake caption runs exactly as before. */
+  tts?: TtsProvider;
 }
 
 interface StepGroup {
@@ -50,12 +54,13 @@ interface Registration {
   lastRedrawAt: number;
 }
 
-const FADE_OLD = '0.35';
+const FADE_OLD = renderSettings.fadeOld; // live via renderSettings at use time
 const ACTION_DRAW_MS = 0.6; // actions land across the first 60% of narration
 const REDRAW_THROTTLE_MS = 120; // one re-anchor per annotation per ~120ms
 const MUTATION_DEBOUNCE_MS = 100;
 const SETTLE_STABLE_MS = 100; // scroll position unchanged for this long
 const SETTLE_TIMEOUT_MS = 1500;
+const TTS_SAFETY_PAD_MS = 4000; // onEnd safety net over the estimated duration
 
 export class Player {
   private queue: StepType[] = [];
@@ -68,6 +73,8 @@ export class Player {
   private sleepResolves: Array<() => void> = [];
   private anchorCtx: AnchorContext;
   private pageMap: PageMap | null = null;
+  private readonly tts: TtsProvider | null;
+  private currentUtterance: TtsUtterance | null = null;
   private rafId = 0;
   private mutationObserver: MutationObserver | null = null;
   private mutationDebounce = 0;
@@ -76,6 +83,7 @@ export class Player {
 
   constructor(private deps: PlayerDeps) {
     this.anchorCtx = { viewport: { w: window.innerWidth, h: window.innerHeight } };
+    this.tts = deps.tts ?? null;
     ensureHaloFilter(deps.svgLayer);
     this.installObservers();
   }
@@ -183,7 +191,6 @@ export class Player {
     // (@breaker's HIGH finding, verified with an opacity timeline)
     this.groups.push({ nodes: [] });
     const words = step.narration.split(/\s+/).filter(Boolean);
-    const duration = Math.max(2400, words.length * 260);
 
     // resolve every action's anchor UP FRONT with live element refs
     // (ResizeObserver + scrollIntoView need them); unresolvable ones drop
@@ -223,13 +230,31 @@ export class Player {
       this.deps.orb.glideTo(c.x, c.y);
     }
 
-    // narrate: timed caption word-reveal (Phase 4 swaps in real TTS boundaries)
+    // narrate: real TTS when a provider is wired (cloud via the SW proxy,
+    // local speechSynthesis fallback); the timed fake caption otherwise.
+    // Actions stagger across the first ~60% of the (estimated or real)
+    // narration; the caption tracks spoken words via boundary events when the
+    // engine provides them, else the audio-clock estimate, else the timer.
     this.deps.orb.setState('speaking');
     this.deps.caption.show('');
-    this.revealWords(words, duration);
 
-    // draw actions staggered across the first ~60% of the narration; actions
-    // that are still fully off-viewport after the settle flow are skipped
+    let duration = Math.max(2400, words.length * 260);
+    const provider = this.tts;
+    let utter: TtsUtterance | null = null;
+    if (provider) {
+      try {
+        utter = await provider.synthesize(step.narration, this.idx);
+      } catch (e) {
+        devLog('tts synthesis failed, falling back to timed caption:', e);
+        utter = null;
+      }
+      if (this.stateValue === 'interrupted') {
+        if (utter) utter.stop();
+        return;
+      }
+      if (utter) duration = Math.max(duration, utter.durationEstimateMs);
+    }
+
     const drawable = prepared.filter(
       (p) => p.rects || p.action.type === 'clear' || p.action.type === 'diagram'
     );
@@ -238,15 +263,30 @@ export class Player {
       this.timers.push(window.setTimeout(() => this.draw(p.action, p.resolution, p.rects, prepared), at));
     });
 
-    await this.sleep(duration);
+    if (utter) {
+      const ended = new Promise<void>((resolve) => utter.onEnd(resolve));
+      utter.onBoundary((spokenWords) => {
+        const upto = Math.min(words.length, Math.max(1, spokenWords + 1));
+        this.deps.caption.show(words.slice(0, upto).join(' '));
+      });
+      this.currentUtterance = utter;
+      utter.play();
+      await Promise.race([ended, this.sleep(duration + TTS_SAFETY_PAD_MS)]);
+      utter.stop();
+      this.currentUtterance = null;
+    } else {
+      this.revealWords(words, duration);
+      await this.sleep(duration);
+    }
     if (this.stateValue === 'interrupted') return;
     this.deps.caption.hide();
     this.deps.orb.setState('thinking');
 
-    // previous steps' annotations fade to 35%; this step stays full
+    // previous steps' annotations fade to the configured floor; this step
+    // stays full (fadeOpacity from the options page, section 11)
     for (let i = 0; i < this.groups.length - 1; i++) {
       for (const node of this.groups[i].nodes) {
-        (node as SVGElement | HTMLElement).style.opacity = FADE_OLD;
+        (node as SVGElement | HTMLElement).style.opacity = renderSettings.fadeOld;
         const reg = this.registrations.find((r) => r.node === node);
         if (reg) reg.faded = true;
       }
@@ -766,11 +806,20 @@ export class Player {
   }
 
   /** User interrupt (Esc / new question): clean cancellation — timers, sleeps,
-   * drawings and queue all go (section 7 / 11). The observers and text index
-   * SURVIVE: the next lesson needs them. Full teardown happens in destroy(). */
+   * drawings, queue and ACTIVE AUDIO all go (section 7 / 11). The observers
+   * and text index SURVIVE: the next lesson needs them. Full teardown happens
+   * in destroy(). */
   interrupt(): void {
     this.wakeSleeps();
     this.clearTimers();
+    if (this.currentUtterance) {
+      try {
+        this.currentUtterance.stop();
+      } catch {
+        /* noop */
+      }
+      this.currentUtterance = null;
+    }
     this.clearDrawings();
     this.queue = [];
     this.idx = 0;

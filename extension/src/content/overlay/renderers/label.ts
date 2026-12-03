@@ -2,7 +2,7 @@
 // layout.placeLabel (collision-aware) and connected to its anchor with a short
 // curved ink stroke (section 8.6).
 import { clampRect, placeLabel, rectCenter, type Rect, type Viewport } from '../../layout';
-import { fadeGroup, INK, oneRect, svgEl, type RenderCtx } from './common';
+import { fadeGroup, oneRect, renderSettings, svgEl, type RenderCtx } from './common';
 
 export function measureLabel(text: string, fontSize = 20): { w: number; h: number } {
   // Caveat is compact; ~0.52em average glyph width for latin text
@@ -29,7 +29,7 @@ export function drawLabel(
       y: pos.y + fontSize + 2,
       'font-family': 'Caveat, "Comic Sans MS", cursive',
       'font-size': fontSize,
-      fill: INK,
+      fill: renderSettings.ink,
       stroke: '#ffffff',
       'stroke-width': 3,
       'paint-order': 'stroke',
@@ -46,7 +46,7 @@ export function drawLabel(
     const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 + (to.y > from.y ? 8 : -8) };
     const conn = svgEl('path', {
       d: `M ${from.x} ${from.y} Q ${mid.x} ${mid.y} ${to.x} ${to.y}`,
-      stroke: INK,
+      stroke: renderSettings.ink,
       strokeWidth: 2,
       fill: 'none',
       'stroke-dasharray': 'none',

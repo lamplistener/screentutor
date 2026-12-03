@@ -5,6 +5,8 @@ import { Caption } from './caption';
 import { Player } from '../player/player';
 import { buildPageMap, collectRedactRects, type PageMap } from '../pagemap/build';
 import { LessonContextMessage, type LessonContext } from '../../shared/messages';
+import { createTtsProvider, setPreferredVoice } from '../voice/tts';
+import { applyRenderSettings } from './renderers/common';
 
 export interface Overlay {
   unmount: () => void;
@@ -52,7 +54,33 @@ export function mount(): Overlay {
 
   const orb = new Orb(uiLayer);
   const caption = new Caption(uiLayer, orb);
-  const player = new Player({ svgLayer, uiLayer, orb, caption });
+  const player = new Player({ svgLayer, uiLayer, orb, caption, tts: createTtsProvider() });
+
+  // options-page settings (INTEGRATION.md #3): inkColor/fadeOpacity drive the
+  // renderers, voiceURI drives the local TTS fallback voice
+  const applyStoredSettings = (stored: Record<string, unknown>): void => {
+    applyRenderSettings({
+      inkColor: typeof stored.inkColor === 'string' ? stored.inkColor : undefined,
+      fadeOpacity: typeof stored.fadeOpacity === 'number' ? stored.fadeOpacity : undefined
+    });
+    setPreferredVoice(typeof stored.voiceURI === 'string' && stored.voiceURI ? stored.voiceURI : null);
+  };
+  void chrome.storage?.local
+    ?.get(['inkColor', 'fadeOpacity', 'voiceURI'])
+    .then(applyStoredSettings)
+    .catch(() => {});
+  const onStorageChanged = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    area: string
+  ): void => {
+    if (area !== 'local') return;
+    void chrome.storage.local
+      .get(['inkColor', 'fadeOpacity', 'voiceURI'])
+      .then(applyStoredSettings)
+      .catch(() => {});
+    void changes;
+  };
+  chrome.storage?.onChanged?.addListener(onStorageChanged);
 
   // the PageMap built for the latest question lives here so lesson target ids
   // keep resolving through its WeakRef map for the whole lesson
@@ -75,7 +103,12 @@ export function mount(): Overlay {
   };
 
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') player.interrupt();
+    if (e.key === 'Escape') {
+      player.interrupt();
+      // INTEGRATION.md #2: a local interrupt leaves the SW stream running —
+      // it would keep enqueueing steps. Tell the SW too.
+      chrome.runtime.sendMessage({ type: 'INTERRUPT' }).catch(() => {});
+    }
   };
   document.addEventListener('keydown', onKey, true);
 

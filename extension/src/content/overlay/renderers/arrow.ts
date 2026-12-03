@@ -1,7 +1,7 @@
 // arrow renderer: a gently bowed roughjs curve from the source anchor's edge
 // to the target anchor's edge, with a hand-drawn two-stroke head.
 import { edgePointToward, type Rect } from '../../layout';
-import { fadeGroup, oneRect, svgEl, strokeGroup, type RenderCtx } from './common';
+import { fadeGroup, oneRect, renderSettings, svgEl, strokeGroup, type RenderCtx } from './common';
 
 export function drawArrow(
   ctx: RenderCtx,
@@ -29,7 +29,7 @@ export function drawArrow(
   const ctrl = { x: mid.x + nx * bow, y: mid.y + ny * bow };
   const body = strokeGroup(ctx, (rc, g) => {
     g.appendChild(rc.curve([[start.x, start.y], [ctrl.x, ctrl.y], [end.x, end.y]], {
-      stroke: '#5b3fd1',
+      stroke: renderSettings.ink,
       strokeWidth: 3,
       roughness: 1.4
     }));
@@ -43,7 +43,7 @@ export function drawArrow(
       const a = headAngle + Math.PI + off;
       g.appendChild(svgEl('path', {
         d: `M ${end.x} ${end.y} L ${end.x + Math.cos(a) * headLen} ${end.y + Math.sin(a) * headLen}`,
-        stroke: '#5b3fd1',
+        stroke: renderSettings.ink,
         strokeWidth: 3,
         fill: 'none',
         strokeLinecap: 'round'
