@@ -108,6 +108,10 @@ export class Player {
   private async playStep(step: StepType): Promise<void> {
     const viewport = { w: window.innerWidth, h: window.innerHeight };
     this.anchorCtx.viewport = viewport;
+    // a FRESH group per step — the end-of-step fade loop fades
+    // groups[0..n-2] to 35%; reusing one group broke it forever
+    // (@breaker's HIGH finding, verified with an opacity timeline)
+    this.groups.push({ nodes: [] });
     const words = step.narration.split(/\s+/).filter(Boolean);
     const duration = Math.max(2400, words.length * 260);
 

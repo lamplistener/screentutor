@@ -75,8 +75,38 @@ lines at the top of the matching test file — the assertions are the contract.
 
 ## Current status (updated by QA after each run)
 
-- Unit: 37 passed / 56 skipped / 0 failed (schema 30 + fixture-lock 7 live;
-  layout/anchor/search/sanitizer suites await the Phase-2 modules).
-- E2E scaffold: fixtures + launch helper + config in place; orb/lesson specs
-  exercised against the Phase-0 build (see the run output in the delivery
-  report); anchoring specs fixme.
+- Unit: **93/93 passed, 0 skipped** — when @chalk's layout/textsearch/anchor/
+  sanitize modules landed, the contract suites auto-activated and all passed
+  against the real implementations (two of my tests were corrected to the real
+  contracts: findText takes an already-normalized needle; the label-placement
+  diagonal test's blockers were resized to only cover their side slots).
+- E2E (per file): orb.pwspec **5/5**; lesson.pwspec **6 passed + 1 fixme**;
+  anchoring.pwspec **5 fixme** (Phase-2 contract, auto-activates). Run files
+  individually — a combined run over all three files can hang at exit.
+- Product findings from the E2E (evidence in tests/e2e/lesson.pwspec.ts):
+  1. player.ts StepGroup never advances per step -> the previous-steps fade
+     (FADE_OLD 0.35) never fires (fade test is fixme with the diagnosis).
+  2. anchor.ts locateText uses normalized offsets as raw node offsets ->
+     annotations drift off-target when the matched text follows collapsed
+     whitespace (~100px in the fixture).
+  3. No scroll-into-view yet: below-fold targets get off-screen annotations
+     (Phase-2 scope; the viewport test scrolls like a user meanwhile).
+  4. The background ASK -> LESSON_STEP broadcast has no content-side receiver;
+     the working acceptance trigger is the `screentutor:fixture` DOM event.
+
+## E2E wiring notes (why the tests look the way they do)
+
+- The orb toggle is driven by dispatching the exact message the
+  chrome.commands handler posts ({type:'TOGGLE_ORB'} via tabs.sendMessage):
+  CDP-synthesized key events do not reach Chrome's command system. The helper
+  sprays to all tabs except its own (the manifest deliberately has no "tabs"
+  permission, so url-filtered queries are unavailable — install-warning
+  hygiene preserved).
+- The lesson is triggered by the documented Phase-1 acceptance hook:
+  `window.dispatchEvent(new Event('screentutor:fixture'))`
+  (extension/src/content/index.ts:23).
+- roughjs renders circles/arrows/paths as `<path>` inside `g[data-st="ink"]` —
+  not as `<ellipse>`. The static `<defs>` halo filter is infrastructure and
+  intentionally excluded from the Esc-cleanup assertion.
+- Esc hides the caption via a 4s timer (display:none; textContent lingers).
+

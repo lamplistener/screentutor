@@ -22,7 +22,7 @@ test.fixme('annotations stay attached to their targets through scrolling', async
   const page = await context.newPage();
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
-  await page.locator('.st-orb').dblclick();
+  await page.evaluate(() => window.dispatchEvent(new Event('screentutor:fixture')));
   await expect(page.locator('#screentutor-root').locator('svg ellipse')).toHaveCount(1, { timeout: 20_000 });
   const ellipseCenter = () => page.evaluate(() => {
     const el = document.querySelector('#screentutor-root')!.shadowRoot!.querySelector('ellipse')!;
@@ -48,7 +48,7 @@ test.fixme('nothing renders outside the viewport at any scroll position', async 
   const page = await context.newPage();
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
-  await page.locator('.st-orb').dblclick();
+  await page.evaluate(() => window.dispatchEvent(new Event('screentutor:fixture')));
   for (const y of [0, 800, 1600, 2400]) {
     await page.evaluate((yy: number) => scrollTo(0, yy), y);
     await page.waitForTimeout(500);
@@ -66,7 +66,7 @@ test.fixme('annotations follow viewport resizes (clamping, no off-screen)', asyn
   const page = await context.newPage();
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
-  await page.locator('.st-orb').dblclick();
+  await page.evaluate(() => window.dispatchEvent(new Event('screentutor:fixture')));
   for (const vp of [{ width: 1280, height: 800 }, { width: 800, height: 600 }, { width: 480, height: 700 }]) {
     await page.setViewportSize(vp);
     await page.waitForTimeout(500); // re-render
@@ -86,7 +86,7 @@ test.fixme('anchors re-resolve through dynamic layout shifts (layout-shift.html)
   const page = await context.newPage();
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto('/layout-shift.html');
-  await page.locator('.st-orb').dblclick();
+  await page.evaluate(() => window.dispatchEvent(new Event('screentutor:fixture')));
   // wait for the annotation on #target, then sample its attachment repeatedly
   // while the fixture shifts the layout every 700ms
   await page.waitForFunction(() => {
@@ -118,7 +118,7 @@ test.fixme('an unresolvable anchor is dropped silently — narration continues, 
   page.on('pageerror', (e: Error) => errors.push(String(e)));
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
-  await page.locator('.st-orb').dblclick();
+  await page.evaluate(() => window.dispatchEvent(new Event('screentutor:fixture')));
   // (Phase 2: also stream a step with an unresolvable anchor, e.g.
   //  { type: 'circle', anchor: { target: 'e999' } } — assert: no page error,
   //  no annotation drawn for it, and the step's caption still plays.)
