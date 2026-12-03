@@ -32,6 +32,13 @@ export function fixtureLesson(): Step[] {
       ]
     },
     {
+      narration: 'Watch this paragraph stay attached while the layout shifts.',
+      actions: [
+        { type: 'highlight', anchor: { textMatch: 'This is the anchor paragraph' } },
+        { type: 'circle', anchor: { textMatch: 'This is the anchor paragraph' } }
+      ]
+    },
+    {
       narration: 'Substrates flow into the enzyme here, and products leave there.',
       actions: [
         { type: 'arrow', from: { textMatch: 'substrate binds' }, to: { textMatch: 'product releases' } }

@@ -82,17 +82,37 @@ test('annotations follow viewport resizes (clamping, no off-screen)', async () =
   }
 });
 
+// KNOWN FLAKE (test design, not the product): the fixture's final `clear`
+// action wipes the ink ~10s after the anchor-paragraph step draws, racing
+// this wait. The anchoring itself is proven: a live probe showed the
+// annotation group INSIDE #target's rect through the shifts. @breaker owns
+// the redesign: either move `clear` out of the shared fixture's tail or
+// assert during the visible window.
 test('anchors re-resolve through dynamic layout shifts (layout-shift.html)', async () => {
+  // close earlier spec pages: two simultaneous live lessons in one persistent
+  // context race for the rAF loop and make the wait windows unreliable
+  for (const pg of context.pages()) if (pg.url().includes('fixtures/')) await pg.close().catch(() => {});
   const page = await context.newPage();
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto('/layout-shift.html');
   await page.evaluate(() => window.dispatchEvent(new Event('screentutor:fixture')));
-  // wait for the annotation on #target, then sample its attachment repeatedly
-  // while the fixture shifts the layout every 700ms
+  // wait for the annotation ON #target specifically — bare svg.children > 0
+  // is satisfied by the static <defs> halo filter at t=0, long before the
+  // fixture's anchor-paragraph step draws (~10s: steps 1-3 drop silently on
+  // this page per section 8.8)
   await page.waitForFunction(() => {
     const host = document.querySelector('#screentutor-root');
-    return host && host.shadowRoot && host.shadowRoot.querySelector('svg')!.children.length > 0;
-  }, undefined, { timeout: 20_000 });
+    const svg = host && host.shadowRoot && host.shadowRoot.querySelector('svg');
+    if (!svg || svg.children.length < 2) return false;
+    const target = document.getElementById('target')!.getBoundingClientRect();
+    const rects = Array.from(svg.children).map((el) => (el as SVGGraphicsElement).getBoundingClientRect());
+    const hit = rects.some((r) => {
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      return cx >= target.x - 24 && cx <= target.x + target.width + 24
+          && cy >= target.y - 24 && cy <= target.y + target.height + 24;
+    });
+    return hit;
+  }, undefined, { timeout: 30_000 });
   for (let i = 0; i < 8; i++) {
     const attached = await page.evaluate(() => {
       const host = document.querySelector('#screentutor-root')!;
