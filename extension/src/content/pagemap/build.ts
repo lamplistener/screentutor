@@ -105,11 +105,15 @@ export function buildPageMap(): PageMap {
     const box = el.getBoundingClientRect();
     if (box.width < 2 || box.height < 2 || box.width * box.height < AREA_FLOOR) return;
     if (!intersectsViewport(box, vw, vh)) return;
-    try {
-      const cs = getComputedStyle(el);
+    const cs = (() => {
+      try {
+        return getComputedStyle(el);
+      } catch {
+        return null;
+      }
+    })();
+    if (cs) {
       if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) return;
-    } catch {
-      /* keep */
     }
 
     if (isCredentialField(el)) {
@@ -145,6 +149,18 @@ export function buildPageMap(): PageMap {
       }
       return;
     }
+    // section 8.1: elements with LARGE background images are chart/image items
+    // too (charting libs often paint into a styled div instead of a canvas)
+    if (
+      cs &&
+      cs.backgroundImage &&
+      cs.backgroundImage !== 'none' &&
+      /url\(/i.test(cs.backgroundImage) &&
+      box.width * box.height >= MEDIA_AREA_FLOOR
+    ) {
+      media.push({ el, kind: 'image' });
+      return;
+    }
     if (CONTROL_TAGS.has(el.tagName) || el.getAttribute('role') === 'button') {
       controls.push(el);
     }
@@ -174,7 +190,15 @@ export function buildPageMap(): PageMap {
   for (const [el, text] of elementToText) {
     push(el, 'text', text);
   }
-  for (const m of media) push(m.el, m.kind, undefined);
+  // section 8.4: the model needs to KNOW grids exist on chart/image items or
+  // it never emits region/grid actions (the Phase 3 acceptance gap). The
+  // layout is deterministic (A-J x 1-10 inside the item's rect), so the hint
+  // travels in the item's text and the SW burns the grid at the same rect.
+  const GRID_HINT =
+    'chart region on a burned grid: columns A-J left to right, rows 1-10 top to bottom — reference positions as grid cells ("grid":"D4") or region fractions';
+  for (const m of media) {
+    push(m.el, m.kind, GRID_HINT);
+  }
   for (const el of controls) push(el, 'control', undefined);
 
   candidates.sort((a, b) => b.score - a.score);

@@ -56,6 +56,14 @@ export function fixtureLesson(): Step[] {
       orbTarget: { target: 'chart1' }
     },
     {
+      narration: 'And the plateau itself sits in the top right corner of that chart.',
+      actions: [
+        { type: 'highlight', anchor: { grid: 'I2', of: 'chart1' } },
+        { type: 'circle', anchor: { grid: 'D4', of: 'chart1' } }
+      ],
+      orbTarget: { grid: 'E5', of: 'chart1' }
+    },
+    {
       narration: 'And here is a small diagram of how the substrate fits the active site.',
       actions: [
         {
