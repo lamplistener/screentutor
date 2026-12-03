@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Image-chart fixture (brief section 15): an <img> "chart" with no DOM text
+     inside — the case that exercises region/grid anchors (section 8.2/8.4).
+     Anchor id e2 matches tests/fixtures/lesson-full.json. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Titration Chart</title>
+<style>
+  body { font: 16px Georgia, serif; max-width: 900px; margin: 32px auto; color: #111; }
+  img#e2 { width: 660px; height: 440px; display: block; border: 1px solid #bbb; background: #fff; }
+  table { border-collapse: collapse; margin-top: 24px; }
+  td, th { border: 1px solid #999; padding: 6px 14px; }
+</style>
+</head>
+<body>
+  <h1>Titration curve — pH vs volume</h1>
+  <p>The chart below is an image: there is no DOM text inside it, so the tutor
+     must use region fractions or grid cells to point at anything on it.</p>
+  <img id="e2" alt="pH titration curve"
+       src="data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%20660%20440%22%3E%3Crect%20width%3D%22660%22%20height%3D%22440%22%20fill%3D%22%23ffffff%22/%3E%3Cline%20x1%3D%2270%22%20y1%3D%22400%22%20x2%3D%22620%22%20y2%3D%22400%22%20stroke%3D%22%23333%22%20stroke-width%3D%222%22/%3E%3Cline%20x1%3D%2270%22%20y1%3D%22400%22%20x2%3D%2270%22%20y2%3D%2240%22%20stroke%3D%22%23333%22%20stroke-width%3D%222%22/%3E%3Cpath%20d%3D%22M70%20120%20C%20120%20360%2C%20310%20380%2C%20360%20340%20S%20470%2080%2C%20590%2060%22%20fill%3D%22none%22%20stroke%3D%22%235b3fd1%22%20stroke-width%3D%225%22/%3E%3Ctext%20x%3D%22350%22%20y%3D%2230%22%20font-size%3D%2218%22%20text-anchor%3D%22middle%22%3ETitration%20curve%3C/text%3E%3C/svg%3E">
+  <p class="caption">Figure 1 — strong base added to a weak acid; the steep
+     jump marks the equivalence point.</p>
+  <table>
+    <tr><th>volume (mL)</th><th>pH</th></tr>
+    <tr><td>0</td><td>3.1</td></tr>
+    <tr><td>20</td><td>4.7</td></tr>
+    <tr><td>40</td><td>8.3</td></tr>
+    <tr><td>60</td><td>12.0</td></tr>
+  </table>
+</body>
+</html>

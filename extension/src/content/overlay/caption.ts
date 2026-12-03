@@ -21,6 +21,9 @@ export class Caption {
     const cr = this.el.getBoundingClientRect();
     let x = r.right + 12, y = r.top + 4;
     if (x + cr.width > window.innerWidth - 8) x = Math.max(8, r.left - cr.width - 12);
+    // vertical flip too (section 8.6): if the pill would leave the viewport,
+    // sit it above the orb instead of below
+    if (y + cr.height > window.innerHeight - 8) y = Math.max(8, r.top - cr.height - 8);
     this.el.style.left = Math.round(Math.max(8, x)) + 'px';
     this.el.style.top = Math.round(Math.max(8, y)) + 'px';
   }

@@ -6,6 +6,7 @@ import { Player } from '../player/player';
 
 export interface Overlay {
   unmount: () => void;
+  player: Player;
 }
 
 export function mount(): Overlay {
@@ -31,7 +32,7 @@ export function mount(): Overlay {
 
   const orb = new Orb(uiLayer);
   const caption = new Caption(uiLayer, orb);
-  const player = new Player({ svgLayer, orb, caption });
+  const player = new Player({ svgLayer, uiLayer, orb, caption });
 
   // placeholder question path until the popup lands: orb double-click asks
   orb.onAsk = (q) => {
@@ -47,14 +48,22 @@ export function mount(): Overlay {
     const m = msg as { type?: string; step?: unknown };
     if (m.type === 'LESSON_STEP') player.enqueue(m.step);
     if (m.type === 'LESSON_DONE') player.finish();
-    if (m.type === 'LESSON_ERROR') player.fail(String((m as { error?: string }).error));
+    if (m.type === 'LESSON_ERROR') player.fail(String((m as { error?: string }).error || 'unknown error'));
   };
   chrome.runtime.onMessage.addListener(onStep);
 
+  const onResize = () => {
+    svgLayer.setAttribute('width', String(window.innerWidth));
+    svgLayer.setAttribute('height', String(window.innerHeight));
+  };
+  window.addEventListener('resize', onResize);
+
   return {
+    player,
     unmount() {
       player.interrupt();
       document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResize);
       chrome.runtime.onMessage.removeListener(onStep);
       orb.destroy();
       caption.destroy();

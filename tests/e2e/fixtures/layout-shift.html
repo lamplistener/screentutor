@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- Dynamic layout-shift fixture (brief section 15): the target paragraph's
+     viewport position changes continuously — blocks are inserted and removed
+     ABOVE it on a timer (content growth pushes it down, removal pulls it up)
+     and a margin animation wobbles it. Phase-2 anchoring must re-resolve and
+     keep the annotation attached through all of it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Layout shift stress</title>
+<style>
+  body { font: 16px Georgia, serif; max-width: 720px; margin: 24px auto; color: #111; }
+  .shift-block { background: #eef2ff; border: 1px solid #99f; padding: 10px 14px; margin: 8px 0; }
+  #target { background: #fff8e6; border: 1px solid #c90; padding: 14px; }
+  #target.wobble { margin-left: 60px; }
+</style>
+</head>
+<body>
+  <h1>Layout shift stress page</h1>
+  <button id="toggle">toggle shifts</button>
+  <div id="injector"></div>
+  <p id="target">This is the anchor paragraph. The annotation on this paragraph
+     must stay attached while blocks appear and disappear above it and while
+     its own margin wobbles. If the tutor loses track of it, the anchoring
+     re-resolution (ResizeObserver + MutationObserver) is not doing its job.</p>
+  <p>Rest of the page continues below so there is room to shift downward.</p>
+  <p>More content. The injector above the target grows and shrinks.</p>
+<script>
+  let on = true;
+  const injector = document.getElementById('injector');
+  const target = document.getElementById('target');
+  function addBlock() {
+    const d = document.createElement('div');
+    d.className = 'shift-block';
+    d.textContent = 'shift block ' + String(injector.children.length + 1).padStart(2, '0');
+    injector.appendChild(d);
+  }
+  function removeBlock() {
+    const last = injector.lastElementChild;
+    if (last) last.remove();
+  }
+  function tick() {
+    if (!on) return;
+    if (injector.children.length < 6) addBlock(); else removeBlock();
+    target.classList.toggle('wobble');
+  }
+  document.getElementById('toggle').addEventListener('click', () => { on = !on; });
+  setInterval(tick, 700);
+  tick();
+</script>
+</body>
+</html>

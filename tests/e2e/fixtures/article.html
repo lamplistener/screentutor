@@ -1,0 +1,66 @@
+<!doctype html>
+<!-- Long scrolling article fixture (brief section 15): anchoring targets,
+     scrolling room, and deliberately hostile page CSS that must not reach the
+     overlay's Shadow DOM. Anchor ids match tests/fixtures/lesson-full.json
+     (e1 = heading, e2 = inline SVG chart) and the Phase-0 background fixture
+     phrases ("enzyme", "Halogenation", "bromine"). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Halogenation of Alkenes — Lecture 4</title>
+<style>
+  /* hostile host-site CSS (the overlay must shrug all of this off) */
+  * { line-height: 2.1 !important; letter-spacing: 0.02em !important; }
+  div { border: 1px dashed #a33 !important; padding: 4px !important; }
+  button { display: inline-block !important; background: purple !important; }
+  img, svg { filter: grayscale(1) !important; }
+  body { font: 16px Georgia, serif; max-width: 760px; margin: 24px auto; color: #111; }
+  h1, h2 { color: #16324f; }
+  .chart { width: 640px; height: 420px; background: #fdfdf5; border: 1px solid #ccc; }
+  .filler { color: #555; }
+</style>
+</head>
+<body>
+  <h1 id="e1">Halogenation of Alkenes</h1>
+  <p>Alkenes react with halogens such as bromine and chlorine in an addition
+     reaction that consumes the pi bond and forms a vicinal dihalide.</p>
+
+  <p class="filler">Filler paragraph 01 — the enzyme kinetics context continues below the
+     fold so the page has real scrolling room for the anchoring tests.</p>
+  <p class="filler">Filler paragraph 02 — padding content, deliberately verbose so the
+     page is several viewports tall and scroll assertions have room to work.</p>
+  <p>The enzyme preparation used here follows standard Michaelis–Menten kinetics.</p>
+  <p class="filler">Filler paragraph 03. Repetition builds the scroll height the
+     anchoring suite needs; keep scrolling, there is more below.</p>
+  <p class="filler">Filler paragraph 04. More padding text for scroll depth.</p>
+  <p class="filler">Filler paragraph 05. More padding text for scroll depth.</p>
+
+  <h2>The saturation curve</h2>
+  <svg id="e2" class="chart" viewBox="0 0 640 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Reaction rate versus substrate concentration">
+    <rect x="0" y="0" width="640" height="420" fill="#fdfdf5"/>
+    <line x1="60" y1="380" x2="600" y2="380" stroke="#333" stroke-width="2"/>
+    <line x1="60" y1="380" x2="60" y2="40" stroke="#333" stroke-width="2"/>
+    <text x="330" y="405" font-size="16" text-anchor="middle">substrate concentration</text>
+    <text x="30" y="210" font-size="16" transform="rotate(-90 30 210)" text-anchor="middle">rate</text>
+    <path d="M60 380 C 150 140, 260 90, 380 80 S 560 74, 600 74" fill="none" stroke="#5b3fd1" stroke-width="4"/>
+    <line x1="60" y1="80" x2="600" y2="80" stroke="#999" stroke-dasharray="6 6"/>
+    <text x="560" y="72" font-size="14" text-anchor="end">Vmax</text>
+    <text x="205" y="400" font-size="14">Km</text>
+  </svg>
+  <p>The curve plateaus because the active sites saturate: past a certain
+     substrate concentration the enzyme works at half its maximal rate exactly
+     when the concentration equals Km.</p>
+
+  <p class="filler">Filler paragraph 06. Padding for the scroll tests.</p>
+  <p>Treating the alkene with bromine water decolorizes it, which is the
+     classic classroom test for unsaturation.</p>
+  <p class="filler">Filler paragraph 07. Padding for the scroll tests.</p>
+  <p class="filler">Filler paragraph 08. Padding for the scroll tests.</p>
+  <p class="filler">Filler paragraph 09. Padding for the scroll tests.</p>
+  <p class="filler">Filler paragraph 10. Padding for the scroll tests.</p>
+  <p class="filler">Filler paragraph 11. Padding for the scroll tests.</p>
+  <p class="filler">Filler paragraph 12. End of the article.</p>
+
+  <button type="button" id="decoy">decoy button (hostile CSS target)</button>
+</body>
+</html>

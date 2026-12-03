@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ScreenTutor test page — enzyme kinetics</title>
+<style>
+  body { font: 16px/1.65 Georgia, serif; max-width: 760px; margin: 40px auto; color: #1c1c28; }
+  h1, h2 { font-family: 'Segoe UI', Roboto, sans-serif; color: #2a2352; }
+  .chart { width: 480px; border: 1px solid #ccc; border-radius: 8px; }
+  .spacer { height: 1400px; background: repeating-linear-gradient(#f8f8fb, #f8f8fb 40px, #eeeef4 41px); margin: 40px 0; border-radius: 6px; }
+</style>
+</head>
+<body>
+  <p><button id="st-play" style="font-size:15px;padding:8px 14px;border-radius:8px;border:1px solid #5b3fd1;background:#efeaff;color:#2a2352;cursor:pointer">
+    ▶ Play the ScreenTutor fixture lesson
+  </button>
+  <span style="font-size:13px;color:#666">(needs the extension loaded; Esc stops it)</span></p>
+  <script>
+    document.getElementById('st-play').addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent('screentutor:fixture'));
+    });
+  </script>
+  <h1>Halogenation and Enzyme Kinetics</h1>
+  <p>Welcome to this short article. The study of <strong>enzyme kinetics</strong> asks how
+  fast an enzyme converts substrates into products, and why that rate stops growing.</p>
+  <h2>The Michaelis-Menten model</h2>
+  <p>In 1913, Leonor Michaelis and Maud Menten proposed a simple model: the rate first grows
+  quickly with substrate concentration, then flattens. Half of the maximal speed is reached at
+  a concentration called K<sub>m</sub>. When every active site is occupied the enzyme works at
+  its maximal rate, V<sub>max</sub>.</p>
+  <h2>The saturation curve</h2>
+  <img class="chart" alt="Michaelis-Menten saturation curve" data-screentutor-id="chart1"
+       src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 480 320'%3E%3Crect width='480' height='320' fill='white'/%3E%3Cline x1='50' y1='20' x2='50' y2='280' stroke='%23333' stroke-width='2'/%3E%3Cline x1='50' y1='280' x2='450' y2='280' stroke='%23333' stroke-width='2'/%3E%3Cpath d='M 50 280 C 120 160 200 90 450 70' fill='none' stroke='%235b3fd1' stroke-width='4'/%3E%3Cline x1='50' y1='175' x2='450' y2='175' stroke='%23bbb' stroke-dasharray='6 6'/%3E%3Ctext x='60' y='40' font-size='14' fill='%23333'%3Erate%3C/text%3E%3Ctext x='400' y='305' font-size='14' fill='%23333'%3E[S] concentration%3C/text%3E%3C/svg%3E">
+  <p>The chart above shows rate against substrate concentration. Notice where the substrate
+  binds to the enzyme; the plateau begins once the active sites are all busy.</p>
+  <p>After the reaction, the product releases and the enzyme returns to its original state,
+  ready for the next substrate molecule.</p>
+  <div class="spacer"></div>
+  <h2>More detail further down the page</h2>
+  <p>This section exists far below the first viewport so anchoring can be tested across
+  scrolling. Enzymes lower activation energy, and competitive inhibitors raise the apparent
+  K<sub>m</sub> without changing V<sub>max</sub>.</p>
+</body>
+</html>
