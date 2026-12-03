@@ -114,10 +114,9 @@ test('nothing renders outside the viewport during the whole lesson', async () =>
   }
 });
 
-test.fixme('previous steps fade to 35%, current step stays vivid', async () => {
-  // FINDING (reported to @orchestrator, player.ts): the fade never fires.
-  // addNode() creates a StepGroup only when this.groups is EMPTY (line ~256)
-  // and never per step, so groups.length stays 1 and the end-of-step loop
+test('previous steps fade to 35%, current step stays vivid', async () => {
+  // FIXED (player.ts playStep pushes a fresh StepGroup per step) — the
+  // fade loop now runs; un-fixme'd by the tech lead after the fix.
   // `for (i < groups.length - 1)` never runs — verified empirically: at
   // t=4.2/5.6/6.8/8.0/9.5s every ink group and leaf holds opacity 1/''
   // (no 0.35 anywhere). Fix: push a fresh { nodes: [] } group at the start of
