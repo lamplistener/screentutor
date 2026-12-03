@@ -16,6 +16,7 @@ import { drawArrow } from '../overlay/renderers/arrow';
 import { drawBadge } from '../overlay/renderers/badge';
 import { drawCircle } from '../overlay/renderers/circle';
 import { drawDiagram } from '../overlay/renderers/diagram';
+import { drawArrayVisual } from '../overlay/renderers/visual';
 import { drawHighlight } from '../overlay/renderers/highlight';
 import { drawLabel } from '../overlay/renderers/label';
 import { drawPath } from '../overlay/renderers/path';
@@ -78,6 +79,8 @@ export class Player {
   /** Pre-synthesized next-step audio (keyed by queue index): step N+1's voice
    * is ready the moment step N ends — no network pause between steps. */
   private prefetches = new Map<number, Promise<TtsUtterance | null>>();
+  /** The current teaching card (prompt v2 visuals) — replaced in place. */
+  private visualCard: HTMLElement | null = null;
   private rafId = 0;
   private mutationObserver: MutationObserver | null = null;
   private mutationDebounce = 0;
@@ -242,9 +245,15 @@ export class Player {
     this.deps.orb.setState('speaking');
     this.deps.caption.show('');
 
+    // prompt v2: TTS reads `spoken` (the sound-optimized text); the caption
+    // pill shows `narration` (the short on-screen text). Words/caption always
+    // derive from narration; the voice derives from spoken ?? narration.
+    const spokenText = step.spoken ?? step.narration;
+    const spokenWords = spokenText.split(/\s+/).filter(Boolean);
+
     let duration = Math.max(2400, words.length * 260);
     let utter: TtsUtterance | null = null;
-    utter = await this.getUtterance(this.idx, step.narration);
+    utter = await this.getUtterance(this.idx, spokenText);
     if (this.stateValue === 'interrupted') {
       if (utter) utter.stop();
       return;
@@ -270,7 +279,7 @@ export class Player {
       // pre-synthesize the NEXT step while this one speaks — when the next
       // step is already streamed, its audio is ready on end (no pause)
       const nextStep = this.queue[this.idx + 1];
-      if (nextStep) this.prefetchNext(this.idx + 1, nextStep.narration);
+      if (nextStep) this.prefetchNext(this.idx + 1, nextStep.spoken ?? nextStep.narration);
       await Promise.race([ended, this.sleep(duration + TTS_SAFETY_PAD_MS)]);
       utter.stop();
       this.currentUtterance = null;
@@ -509,6 +518,21 @@ export class Player {
           const result = drawDiagram(ctx, action.svg, action.caption, avoid);
           if (result) {
             this.track(result.card);
+            this.register(result.card, action, null, null, [result.rect]);
+            return;
+          }
+          break;
+        }
+        case 'visual': {
+          // the teaching card (prompt v2): DOM node, corner-placed away from
+          // the live target; replaces the previous visual card in place
+          const avoid = this.firstTargetRect(prepared);
+          const result = drawArrayVisual(ctx, action.data, avoid, this.visualCard);
+          if (result) {
+            if (this.visualCard && this.visualCard !== result.card) this.visualCard.remove();
+            this.visualCard = result.card;
+            this.track(result.card);
+            // no anchor: the card never re-resolves, it re-clamps (diagram semantics)
             this.register(result.card, action, null, null, [result.rect]);
             return;
           }
@@ -780,6 +804,7 @@ export class Player {
     }
     this.groups = [];
     this.registrations = [];
+    if (this.visualCard) { this.visualCard.remove(); this.visualCard = null; }
     this.stopLoop();
     if (this.resizeObserver) {
       try {

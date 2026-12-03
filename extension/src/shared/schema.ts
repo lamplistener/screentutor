@@ -17,6 +17,25 @@ export type Target = z.infer<typeof Target>;
 
 const AnchorFields = { anchor: Target.optional() };
 
+// --- teaching-card visuals (prompt v2) — the client renders the diff
+// between consecutive visuals; indices clamp to values.length - 1 ---
+export const ArrayVisual = z.object({
+  values: z.array(z.union([z.number(), z.string().max(8)])).min(1).max(16),
+  pointers: z.record(z.string().max(10), z.number().int().min(0)).optional(),
+  target: z.union([z.number(), z.string().max(8)]).optional(),
+  focus: z.array(z.number().int().min(0)).max(16).optional(),
+  dim: z.array(z.number().int().min(0)).max(16).optional(),
+  found: z.number().int().min(0).nullable().optional(),
+  note: z.string().max(60).optional()
+});
+export type ArrayVisual = z.infer<typeof ArrayVisual>;
+
+export const VisualAction = z.object({
+  type: z.literal('visual'),
+  kind: z.literal('array'), // new kinds ONLY after the client has a renderer
+  data: ArrayVisual
+});
+
 export const Action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('circle'), ...AnchorFields }),
   z.object({ type: z.literal('highlight'), ...AnchorFields }),
@@ -26,21 +45,29 @@ export const Action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('path'), of: z.string().min(1),
     points: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).min(2).max(40) }),
   z.object({ type: z.literal('diagram'), svg: z.string().max(6000), caption: z.string().max(80).optional() }),
+  z.object({ type: z.literal('visual'), kind: z.literal('array'), data: ArrayVisual }),
   z.object({ type: z.literal('clear') })
 ]);
 export type Action = z.infer<typeof Action>;
 
 export const Step = z.object({
   narration: z.string().min(1).max(280),
+  spoken: z.string().max(400).optional(), // what TTS reads; falls back to narration
   actions: z.array(Action).max(6).default([]),
   orbTarget: Target.optional()
 });
 export type Step = z.infer<typeof Step>;
 
-export const LessonStreamLine = z.union([Step, z.object({ done: z.literal(true) })]);
+export const LessonStreamLine = z.union([
+  Step,
+  z.object({ done: z.literal(true) }),
+  // prompt v2: the teaching-plan line — accepted and ignored by the client
+  z.object({ plan: z.record(z.string(), z.any()) })
+]);
 
 export const LessonRequest = z.object({
   question: z.string().min(1).max(500),
+  level: z.enum(['beginner', 'intermediate', 'advanced']).default('beginner'),
   screenshotBase64: z.string(),
   pageMap: z.array(z.object({
     id: z.string(),

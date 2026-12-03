@@ -24,7 +24,8 @@ export type LineVerdict =
   | { kind: 'step'; step: Step }
   | { kind: 'done' }
   | { kind: 'error'; error: string }
-  | { kind: 'skip' };
+  | { kind: 'skip' }
+  | { kind: 'plan' }; // prompt v2: the teaching-plan line — accepted, dropped
 
 /**
  * Pure line classifier — one NDJSON line in, a verdict out. DOM-free so it is
@@ -49,6 +50,8 @@ export function classifyLine(line: string): LineVerdict {
   const parsed = LessonStreamLine.safeParse(obj);
   if (!parsed.success) return { kind: 'skip' };
   if ('done' in parsed.data) return { kind: 'done' };
+  // prompt v2: the teaching-plan line is accepted and dropped here
+  if ('plan' in parsed.data) return { kind: 'plan' };
   return { kind: 'step', step: parsed.data as Step };
 }
 
