@@ -94,7 +94,11 @@ export const Msg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('STT_ERROR'), error: z.string().max(200) }),
   z.object({ type: z.literal('GET_STATE') }),
   z.object({ type: z.literal('STATE'), state: z.enum(['idle', 'preparing', 'playing', 'done', 'interrupted']),
-    detail: z.string().max(200).optional() })
+    detail: z.string().max(200).optional() }),
+  z.object({ type: z.literal('TTS_SPEAK'), text: z.string().min(1).max(1200),
+    stepIndex: z.number().int().min(0) }),
+  z.object({ type: z.literal('TTS_REPLY'), ok: z.boolean(), stepIndex: z.number().int().min(0),
+    audioBase64: z.string().optional(), mimeType: z.string().optional(), error: z.string().max(200).optional() })
 ]);
 export type Msg = z.infer<typeof Msg>;
 export type LessonContext = z.infer<typeof LessonContext>;

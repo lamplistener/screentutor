@@ -8,6 +8,7 @@
 // current stream cleanly; a 20s first-step timeout prevents stuck states.
 import { LessonRequest, Step } from '../shared/schema';
 import {
+  TtsSpeak,
   AskMessage,
   CaptureReply,
   InterruptMessage,
@@ -234,6 +235,29 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       }).catch((err) => {
         sendResponse({ ok: false, error: String((err as Error).message || err).slice(0, 300) });
       });
+      return true; // async sendResponse
+    }
+    case 'TTS_SPEAK': {
+      const msg = TtsSpeak.safeParse(raw);
+      if (!msg.success) return false;
+      getBackendUrl().then((proxyUrl) =>
+        fetch(proxyUrl.replace(/\/+$/, '') + '/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: msg.data.text })
+        })
+      )
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({ ok: false, error: 'bad proxy response' }));
+          sendResponse({
+            type: 'TTS_REPLY', stepIndex: msg.data.stepIndex,
+            ok: Boolean(data.ok), audioBase64: data.audioBase64,
+            mimeType: data.mimeType, error: data.error ? String(data.error).slice(0, 200) : undefined
+          });
+        })
+        .catch((err) => {
+          sendResponse({ type: 'TTS_REPLY', stepIndex: msg.data.stepIndex, ok: false, error: String((err as Error).message || err).slice(0, 200) });
+        });
       return true; // async sendResponse
     }
     case 'GET_STATE': {

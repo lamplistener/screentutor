@@ -106,6 +106,25 @@ export type SttStop = z.infer<typeof SttStop>;
 export type SttResult = z.infer<typeof SttResult>;
 export type SttError = z.infer<typeof SttError>;
 
+// TTS via the proxy (server POST /tts -> ilmu /audio/speech). Content asks
+// the SW so the API key never reaches the extension (tech lead addition —
+// schema.ts Msg carries the matching TTS_SPEAK/TTS_REPLY entries).
+export const TtsSpeak = z.object({
+  type: z.literal('TTS_SPEAK'),
+  text: z.string().min(1).max(1200),
+  stepIndex: z.number().int().min(0)
+});
+export const TtsReply = z.object({
+  type: z.literal('TTS_REPLY'),
+  ok: z.boolean(),
+  stepIndex: z.number().int().min(0),
+  audioBase64: z.string().optional(),
+  mimeType: z.string().optional(),
+  error: z.string().max(200).optional()
+});
+export type TtsSpeak = z.infer<typeof TtsSpeak>;
+export type TtsReply = z.infer<typeof TtsReply>;
+
 // Content -> SW: user interrupted (Esc, orb click, new question). Aborts the
 // stream + cancels timers; the content side clears drawings/audio itself.
 export const InterruptMessage = z.object({ type: z.literal('INTERRUPT') });
