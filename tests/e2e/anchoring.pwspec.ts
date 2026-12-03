@@ -23,10 +23,13 @@ test('annotations stay attached to their targets through scrolling', async () =>
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
   await page.evaluate(() => window.dispatchEvent(new Event('screentutor:fixture')));
-  await expect(page.locator('#screentutor-root').locator('svg ellipse')).toHaveCount(1, { timeout: 20_000 });
+  // the roughjs renderer draws circles as PATH groups (g[data-st="ink"]) —
+  // the old 'svg ellipse' selector matched the Phase-0 skeleton, never the
+  // real renderer. Assert on the ink group wrapping the circle instead.
+  await expect(page.locator('#screentutor-root').locator('svg g[data-st="ink"]')).toHaveCount(1, { timeout: 30_000 });
   const ellipseCenter = () => page.evaluate(() => {
-    const el = document.querySelector('#screentutor-root')!.shadowRoot!.querySelector('ellipse')!;
-    const b = el.getBoundingClientRect();
+    const ink = document.querySelector('#screentutor-root')!.shadowRoot!.querySelector('g[data-st="ink"]')!;
+    const b = ink.getBoundingClientRect();
     return { x: b.x + b.width / 2, y: b.y + b.height / 2, visible: b.y >= 0 && b.y + b.height <= innerHeight };
   });
   const before = await ellipseCenter();
