@@ -125,8 +125,13 @@ test('previous steps fade to 35%, current step stays vivid', async () => {
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
   await startFixtureLesson(page);
-  // wait until step 2 has fully played (the fade happens at step end)
-  await page.waitForTimeout(7000);
+  // wait until step 2 has fully played (the fade happens at step end) —
+  // real-audio durations vary, so POLL for the fade instead of sleeping
+  await page.waitForFunction(() => {
+    const layer = document.querySelector('#screentutor-root')!.shadowRoot!.querySelector('svg')!;
+    return Array.from(layer.querySelectorAll('g[data-st="ink"]'))
+      .some((el) => Math.abs(Number((el as SVGElement).style.opacity || '1') - 0.35) < 0.01);
+  }, undefined, { timeout: 45_000 });
   const opacities = await page.evaluate(() => {
     const layer = document.querySelector('#screentutor-root')!.shadowRoot!.querySelector('svg')!;
     // the FADE_OLD opacity is applied to the drawn nodes (ink groups)
@@ -154,10 +159,12 @@ test('Esc interrupts: drawings removed, orb back to idle, caption cleared', asyn
     return { orbState: orb.dataset.state, captionText: caption.textContent || '' };
   });
   expect(state.orbState).toBe('idle');
-  // interrupt()'s 4s timer HIDES the caption (display:none); the text lingers
-  await page.waitForTimeout(4600);
-  expect(await page.evaluate(() =>
-    (document.querySelector('#screentutor-root')!.shadowRoot!.querySelector('.st-caption') as HTMLElement).style.display)).toBe('none');
+  // interrupt()'s 4s timer HIDES the caption (display:none); the text lingers.
+  // Poll: the timer arms relative to interrupt, and real-audio drift shifts
+  // when the caption was last shown.
+  await page.waitForFunction(() =>
+    (document.querySelector('#screentutor-root')!.shadowRoot!.querySelector('.st-caption') as HTMLElement).style.display === 'none',
+    undefined, { timeout: 10_000 });
 });
 
 test('a second lesson can run after Esc (no stuck state)', async () => {
@@ -178,8 +185,9 @@ test('arrow and path steps draw curves; diagram card + clear land', async () => 
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
   await startFixtureLesson(page);
   // ink path count grows: step2 circle (1) -> step3 arrow (2) -> step4 path (3)
-  await expect(svg(page).locator('g[data-st="ink"] path')).toHaveCount(2, { timeout: 15_000 });
-  await expect(svg(page).locator('g[data-st="ink"] path')).toHaveCount(3, { timeout: 15_000 });
+  // real-audio pace: steps take as long as their narration audio
+  await expect(svg(page).locator('g[data-st="ink"] path')).toHaveCount(2, { timeout: 40_000 });
+  await expect(svg(page).locator('g[data-st="ink"] path')).toHaveCount(3, { timeout: 40_000 });
   // step 5 (diagram): card in the ui layer with the sanitized diagram + caption
   const card = await page.waitForFunction(() => {
     const host = document.querySelector('#screentutor-root')!;
@@ -196,5 +204,5 @@ test('arrow and path steps draw curves; diagram card + clear land', async () => 
   expect(card!.hasCaption).toBe(true);
   expect(card!.svgChildren).toBeGreaterThan(0); // sanitizer kept the drawing nodes
   // step 6 (clear): every ink group is removed at the end of the lesson
-  await expect(svg(page).locator('g[data-st="ink"]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(svg(page).locator('g[data-st="ink"]')).toHaveCount(0, { timeout: 40_000 });
 });

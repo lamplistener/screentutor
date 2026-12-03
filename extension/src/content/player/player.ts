@@ -271,6 +271,9 @@ export class Player {
     if (utter) {
       const ended = new Promise<void>((resolve) => utter.onEnd(resolve));
       utter.onBoundary((spokenWords) => {
+        // a stop()/interrupt can flush a trailing boundary event AFTER the
+        // interrupt hid the caption — never re-show in the interrupted state
+        if ((this.stateValue as PlayerState) === 'interrupted') return;
         const upto = Math.min(words.length, Math.max(1, spokenWords + 1));
         this.deps.caption.show(words.slice(0, upto).join(' '));
       });
