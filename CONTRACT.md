@@ -29,6 +29,31 @@ the tech lead — file an issue, do not edit it yourself.
 6. No new dependencies beyond section 4 without a README-documented reason.
 7. No secrets, no hardcoded model names (env vars + .env.example, section 16.4).
 
+
+## Renderer DOM contract (test selectors depend on this — keep in sync)
+
+Every drawn annotation lands in the SVG layer as a group marked with
+`data-st="ink"` (infrastructure like the halo filter uses `defs`, never
+`data-st`). Test selectors MUST assert on `g[data-st="ink"]` (or children
+within it), not on specific geometry tags — the roughjs renderers emit
+`path` elements for shapes that were plain `ellipse`/`circle` in the
+Phase-0 skeleton.
+
+| Renderer | Emitted DOM |
+|---|---|
+| circle | `g[data-st="ink"]` wrapping roughjs `path` strokes |
+| highlight | `g[data-st="ink"]` with one `rect` per text line |
+| arrow | `g[data-st="ink"]` with bow `path` + 2 head `path`s |
+| badge | `g[data-st="ink"]` with a rounded rect + `text` |
+| label | `g[data-st="ink"]` with Caveat `text` + connector `path` |
+| path | `g[data-st="ink"]` with the smoothed `path` |
+| diagram | DOM card `.st-diagram-card` in the UI layer (sanitized SVG inside) |
+| visual (array) | DOM card `.st-visual-card` in the UI layer (replaced in place per step) |
+| clear | removes all `g[data-st="ink"]` groups + visual cards |
+
+Emitting DOM outside this table (new tag schemes, unmarked groups) breaks
+@breaker's selectors — coordinate before changing.
+
 ## Current state (updated by tech lead after each sweep)
 
 - Phase 0 SCAFFOLDED: manifest (activeTab/scripting/storage + hotkey Alt+Shift+A), content script
