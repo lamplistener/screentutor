@@ -6,13 +6,29 @@
   h1 { font-size: 14px; margin: 0 0 8px; color: #8ea6ff; }
   input { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #33406e; background: #1a2342; color: #e8ecff; }
   button { margin-top: 8px; padding: 8px 14px; border-radius: 8px; border: 0; background: #5b3fd1; color: white; font-weight: 600; cursor: pointer; width: 100%; }
+  button.stop { background: #2a3560; font-weight: 500; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  #status { color: #6b7aa8; font-size: 11px; margin-top: 8px; min-height: 15px; }
+  #status.error { color: #ff8f8f; }
+  #status.busy { color: #ffd479; }
   .hint { color: #6b7aa8; font-size: 11px; margin-top: 10px; }
+  #notice { display: none; background: #1a2342; border: 1px solid #33406e; border-radius: 8px; padding: 10px; font-size: 12px; margin-bottom: 10px; }
+  #notice b { color: #8ea6ff; }
+  #notice button { margin-top: 8px; padding: 6px; font-size: 12px; }
 </style></head>
 <body>
   <h1>ScreenTutor</h1>
+  <div id="notice">
+    <b>Privacy:</b> a screenshot and the visible text of this page are sent to
+    your tutor backend <b>only when you ask a question</b>. Nothing is captured
+    in the background, and password fields are never read — they are masked out
+    of screenshots. <button id="noticeOk">Got it</button>
+  </div>
   <input id="q" placeholder="Ask about this page…" />
   <button id="ask">Ask</button>
-  <div class="hint">Hotkey: Alt+Shift+A toggles the orb. Double-click the orb to ask.</div>
+  <button id="stop" class="stop" disabled>Stop lesson</button>
+  <div id="status"></div>
+  <div class="hint">Hotkey: Alt+Shift+A toggles the orb. Settings: right-click the toolbar icon → Options.</div>
   <script type="module" src="./main.ts"></script>
 </body>
 </html>

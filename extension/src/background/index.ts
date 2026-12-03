@@ -1,58 +1,276 @@
-// ScreenTutor background SW: message router, hotkey toggle, capture + proxy
-// lesson streaming (NDJSON, one Step per line) — Phase 3 wires the real call.
-import { Msg } from '../shared/schema';
+// ScreenTutor background SW (@manifestops lane): message router, hotkey,
+// capture + proxy lesson streaming (NDJSON), offscreen STT relay, popup state.
+// Every message is zod-validated on receipt (contract rule 2). Lesson flow
+// (brief section 7): ASK -> pull LessonContext from the tab -> captureVisibleTab
+// (activeTab granted by the user gesture) -> downscale + redact -> POST the
+// validated LessonRequest to the proxy -> forward each validated Step to the
+// tab -> LESSON_DONE / LESSON_ERROR. New questions and INTERRUPT abort the
+// current stream cleanly; a 20s first-step timeout prevents stuck states.
+import { LessonRequest, Step } from '../shared/schema';
+import {
+  AskMessage,
+  CaptureReply,
+  InterruptMessage,
+  LessonContext,
+  LessonContextMessage,
+  StateReply,
+  SttError,
+  SttResult,
+  SttStart,
+  SttStop,
+  GetState,
+  requestTab,
+  postTab
+} from '../shared/messages';
+import { captureScreenshot } from './capture';
+import { streamLesson, type LessonStreamHandle } from './llm';
+
+const DEFAULT_BACKEND_URL = 'http://localhost:8787';
+const CONTEXT_TIMEOUT_MS = 3000;
+
+type Phase = 'idle' | 'preparing' | 'streaming';
+let phase: Phase = 'idle';
+let lastError: string | undefined;
+let lessonTabId: number | undefined;
+let currentStream: LessonStreamHandle | undefined;
+let fixtureActive = false;
+let sttTabId: number | undefined;
+let offscreenCreating: Promise<void> | null = null;
+
+/* ---------- settings ---------- */
+
+async function getBackendUrl(): Promise<string> {
+  const stored = await chrome.storage.local.get('backendUrl');
+  return typeof stored.backendUrl === 'string' && stored.backendUrl.trim()
+    ? stored.backendUrl.trim()
+    : DEFAULT_BACKEND_URL;
+}
+
+async function getInstallId(): Promise<string> {
+  const stored = await chrome.storage.local.get('installId');
+  if (typeof stored.installId === 'string' && stored.installId) return stored.installId;
+  const id = crypto.randomUUID();
+  await chrome.storage.local.set({ installId: id });
+  return id;
+}
+
+async function isFixtureMode(): Promise<boolean> {
+  const stored = await chrome.storage.local.get('fixtureMode');
+  return stored.fixtureMode === true;
+}
+
+/* ---------- lesson lifecycle ---------- */
+
+function interruptLesson(): void {
+  currentStream?.abort();
+  currentStream = undefined;
+  fixtureActive = false;
+  phase = 'idle';
+}
+
+function finishLesson(tabId: number | undefined, error?: string): void {
+  currentStream = undefined;
+  phase = 'idle';
+  if (error !== undefined) lastError = error;
+  if (error === undefined) {
+    postTab(tabId, { type: 'LESSON_DONE' });
+  } else {
+    postTab(tabId, { type: 'LESSON_ERROR', error: error.slice(0, 300) });
+  }
+}
+
+/**
+ * ASK, from the popup (no sender.tab) or the content script (sender.tab).
+ * Resolves the target tab, pulls missing LessonContext, captures, streams.
+ */
+async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Promise<void> {
+  interruptLesson(); // a new question always interrupts (brief section 7)
+  const tabId = senderTabId ?? (await activeTabId());
+  if (tabId == null) return;
+  lessonTabId = tabId;
+  phase = 'preparing';
+  lastError = undefined;
+
+  if (await isFixtureMode()) {
+    runFixtureLesson(tabId, msg.question);
+    return;
+  }
+
+  try {
+    // 1. Lesson context — use what came with ASK, pull the rest from the tab.
+    //    A missing context degrades to screenshot-only mode (brief section 8.7),
+    //    it never blocks the lesson.
+    let context: LessonContext | null = null;
+    if (msg.pageMap || msg.viewport || msg.url || msg.title || msg.redactRects) {
+      const merged = LessonContext.safeParse({
+        pageMap: msg.pageMap ?? [],
+        viewport: msg.viewport ?? [1280, 800],
+        url: msg.url ?? '',
+        title: msg.title ?? '',
+        redactRects: msg.redactRects ?? []
+      });
+      if (merged.success) context = merged.data;
+    }
+    if (!context) {
+      const pulled = await requestTab(tabId, { type: 'REQUEST_LESSON_CONTEXT' }, LessonContextMessage, CONTEXT_TIMEOUT_MS);
+      context = pulled?.context ?? null;
+    }
+
+    // 2. Capture + downscale + credential masking (throws with a friendly
+    //    message when activeTab was not granted). Redact rects arrive as
+    //    [x, y, w, h] tuples from the protocol; capture wants objects.
+    const redactRects = (context?.redactRects ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
+    const shot = await captureScreenshot(
+      { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
+      redactRects
+    );
+
+    // 3. Validate the full wire payload before it leaves the extension.
+    const candidate = LessonRequest.safeParse({
+      question: msg.question,
+      screenshotBase64: shot.base64,
+      pageMap: context?.pageMap ?? [],
+      viewport: context?.viewport ?? [1280, 800],
+      url: context?.url ?? '',
+      title: context?.title ?? ''
+    });
+    if (!candidate.success) {
+      throw new Error('Internal: lesson request failed validation — ' +
+        candidate.error.issues.slice(0, 3).map((i) => i.message).join('; '));
+    }
+
+    // 4. Stream from the proxy; forward validated steps to the tab.
+    phase = 'streaming';
+    const [proxyUrl, installId] = await Promise.all([getBackendUrl(), getInstallId()]);
+    currentStream = streamLesson({
+      proxyUrl,
+      request: candidate.data,
+      installId,
+      handlers: {
+        onStep: (step) => postTab(tabId, { type: 'LESSON_STEP', step }),
+        onDone: () => finishLesson(tabId),
+        onError: (error) => finishLesson(tabId, error)
+      }
+    });
+  } catch (err) {
+    finishLesson(tabId, String((err as Error).message || err));
+  }
+}
+
+/* ---------- fixture lesson (QA path, off by default) ---------- */
+
+const FIXTURE_STEPS: Array<Record<string, unknown>> = [
+  { narration: 'Here is your page. Watch this line — it is the key part.',
+    actions: [{ type: 'highlight', anchor: { textMatch: 'enzyme' } }] },
+  { narration: 'I marked the heading with a circle and numbered it.',
+    actions: [{ type: 'circle', anchor: { textMatch: 'Halogenation' } }, { type: 'badge', n: 1, anchor: { textMatch: 'Halogenation' } }] },
+  { narration: 'And a label for the main idea.',
+    actions: [{ type: 'label', text: 'key idea', anchor: { textMatch: 'bromine' } }] }
+];
+
+/** Old Phase-0 fixture, now behind chrome.storage 'fixtureMode' (default off)
+ *  so the overlay pipeline stays testable without the proxy. */
+async function runFixtureLesson(tabId: number, _question: string): Promise<void> {
+  fixtureActive = true;
+  phase = 'streaming';
+  for (const raw of FIXTURE_STEPS) {
+    const step = Step.safeParse(raw);
+    if (!step.success) continue;
+    postTab(tabId, { type: 'LESSON_STEP', step: step.data });
+    await new Promise((r) => setTimeout(r, 3800));
+    if (!fixtureActive) return; // INTERRUPT arrived
+  }
+  if (fixtureActive) finishLesson(tabId);
+}
+
+/* ---------- offscreen STT host (Phase 4 plumbing) ---------- */
+
+async function ensureOffscreenDocument(): Promise<void> {
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+  if (contexts.length > 0) return;
+  if (!offscreenCreating) {
+    offscreenCreating = chrome.offscreen.createDocument({
+      url: 'background/offscreen/stt.html',
+      reasons: ['USER_MEDIA'],
+      justification: 'Host SpeechRecognition so the microphone permission is granted once for the extension origin, not per website (brief section 11).'
+    }).then(() => { offscreenCreating = null; }).catch((err) => {
+      offscreenCreating = null;
+      throw err;
+    });
+  }
+  await offscreenCreating;
+}
+
+/* ---------- router ---------- */
+
+function activeTabId(): Promise<number | undefined> {
+  return chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => tab?.id);
+}
 
 chrome.commands?.onCommand?.addListener((command) => {
   if (command === 'toggle-orb') {
-    chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-      if (tab?.id) chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_ORB' }).catch(() => {});
-    });
+    activeTabId().then((tabId) => postTab(tabId, { type: 'TOGGLE_ORB' }));
   }
 });
 
 chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
-  const parsed = Msg.safeParse(raw);
-  if (!parsed.success) return false;
-  const msg = parsed.data;
-  switch (msg.type) {
-    case 'ASK':
-      handleAsk(msg.question, sender.tab?.id)
-        .catch((e) => forwardError(sender.tab?.id, String((e as Error).message || e)));
-      // async: keep the channel open
-      return false; // steps stream via LESSON_STEP messages, not sendResponse
+  const obj = (raw ?? {}) as { type?: string };
+  switch (obj.type) {
+    case 'ASK': {
+      const msg = AskMessage.safeParse(raw);
+      if (!msg.success) return false;
+      handleAsk(msg.data, sender.tab?.id).catch(() => {});
+      return false; // steps stream via LESSON_STEP messages
+    }
+    case 'INTERRUPT': {
+      if (InterruptMessage.safeParse(raw).success) interruptLesson();
+      return false;
+    }
+    case 'CAPTURE': {
+      // Debug/QA path: hand the (downscaled) screenshot to callers.
+      captureScreenshot({ w: 0, h: 0 }, []).then((shot) => {
+        const reply = CaptureReply.safeParse({ ok: true, base64: shot.base64, width: shot.width, height: shot.height });
+        sendResponse(reply.success ? reply.data : { ok: false, error: 'capture reply failed validation' });
+      }).catch((err) => {
+        sendResponse({ ok: false, error: String((err as Error).message || err).slice(0, 300) });
+      });
+      return true; // async sendResponse
+    }
+    case 'GET_STATE': {
+      if (!GetState.safeParse(raw).success) return false;
+      const state = StateReply.safeParse({ phase, lastError });
+      sendResponse(state.success ? state.data : { phase: 'idle' });
+      return false; // sync response
+    }
+    case 'STT_START': {
+      const msg = SttStart.safeParse(raw);
+      if (!msg.success) return false;
+      sttTabId = msg.data.tabId;
+      ensureOffscreenDocument()
+        .then(() => chrome.runtime.sendMessage({ type: 'STT_START', tabId: msg.data.tabId }).catch(() => {}))
+        .catch((err) => {
+          postTab(sttTabId, { type: 'STT_ERROR', error: 'Voice input unavailable: ' + String((err as Error).message || err).slice(0, 200) });
+        });
+      return false;
+    }
+    case 'STT_STOP': {
+      if (!SttStop.safeParse(raw).success) return false;
+      chrome.runtime.sendMessage({ type: 'STT_STOP' }).catch(() => {});
+      return false;
+    }
+    case 'STT_RESULT': {
+      const msg = SttResult.safeParse(raw);
+      if (!msg.success) return false;
+      postTab(sttTabId, { type: 'STT_RESULT', transcript: msg.data.transcript, isFinal: msg.data.isFinal });
+      return false;
+    }
+    case 'STT_ERROR': {
+      const msg = SttError.safeParse(raw);
+      if (!msg.success) return false;
+      postTab(msg.data.tabId ?? sttTabId, { type: 'STT_ERROR', error: msg.data.error });
+      return false;
+    }
     default:
       return false;
   }
-});
-
-async function handleAsk(question: string, tabId: number | undefined) {
-  if (!tabId) return;
-  // Phase 0 fixture lesson so the overlay pipeline is exercisable end to end;
-  // Phase 3 swaps in captureVisibleTab + proxy NDJSON streaming.
-  const fixture: Array<{ narration: string; actions: Array<Record<string, unknown>> }> = [
-    { narration: 'Here is your page. Watch this line — it is the key part.',
-      actions: [{ type: 'highlight', anchor: { textMatch: 'enzyme' } }] },
-    { narration: 'I marked the heading with a circle and numbered it.',
-      actions: [{ type: 'circle', anchor: { textMatch: 'Halogenation' } }, { type: 'badge', n: 1, anchor: { textMatch: 'Halogenation' } }] },
-    { narration: 'And a label for the main idea.',
-      actions: [{ type: 'label', text: 'key idea', anchor: { textMatch: 'bromine' } }] }
-  ];
-  for (const step of fixture) {
-    chrome.tabs.sendMessage(tabId, { type: 'LESSON_STEP', step }).catch(() => {});
-    await new Promise((r) => setTimeout(r, 3800));
-    if (Boolean((globalThis as Record<string, unknown>)['__st_interrupt'])) break;
-  }
-  chrome.tabs.sendMessage(tabId, { type: 'LESSON_DONE' }).catch(() => {});
-}
-
-function forwardError(tabId: number | undefined, error: string) {
-  if (tabId) chrome.tabs.sendMessage(tabId, { type: 'LESSON_ERROR', error: error.slice(0, 300) }).catch(() => {});
-}
-
-chrome.runtime.onMessage.addListener((raw) => {
-  if ((raw as { type?: string })?.type === 'INTERRUPT') {
-    (globalThis as Record<string, unknown>)['__st_interrupt'] = true;
-    setTimeout(() => { delete (globalThis as Record<string, unknown>)['__st_interrupt']; }, 500);
-  }
-  return false;
 });

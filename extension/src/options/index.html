@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>ScreenTutor settings</title>
+<style>
+  body { width: 420px; margin: 0; padding: 16px; font: 13px/1.5 -apple-system, 'Segoe UI', Roboto, sans-serif; background: #10162e; color: #e8ecff; }
+  h1 { font-size: 15px; margin: 0 0 4px; color: #8ea6ff; }
+  .sub { color: #6b7aa8; font-size: 11px; margin-bottom: 14px; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; font-size: 12px; color: #b9c4ee; }
+  input[type=text], input[type=url], select { width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #33406e; background: #1a2342; color: #e8ecff; }
+  input[type=color] { width: 48px; height: 30px; padding: 2px; border-radius: 6px; border: 1px solid #33406e; background: #1a2342; cursor: pointer; }
+  .row { display: flex; align-items: center; gap: 10px; }
+  button { margin-top: 8px; padding: 8px 14px; border-radius: 8px; border: 0; background: #5b3fd1; color: white; font-weight: 600; cursor: pointer; }
+  button.secondary { background: #2a3560; font-weight: 500; }
+  #saved { color: #79d29c; font-size: 12px; margin-left: 10px; visibility: hidden; }
+  .hint { color: #6b7aa8; font-size: 11px; margin-top: 4px; }
+  .dev { margin-top: 18px; padding-top: 12px; border-top: 1px solid #26305a; }
+  .dev label { margin-top: 8px; }
+</style></head>
+<body>
+  <h1>ScreenTutor settings</h1>
+  <div class="sub">Everything is stored locally in your browser profile.</div>
+
+  <label for="backendUrl">Tutor backend URL</label>
+  <input type="url" id="backendUrl" placeholder="http://localhost:8787" />
+  <div class="hint">The proxy that holds the LLM key and streams the lesson (NDJSON). No API key ever lives in this extension.</div>
+
+  <label for="voice">Voice (spoken lessons)</label>
+  <select id="voice"><option value="">Browser default</option></select>
+
+  <label for="inkColor">Ink color</label>
+  <div class="row"><input type="color" id="inkColor" value="#5b3fd1" /><span class="hint">Used for circles, labels and badges; highlights stay translucent.</span></div>
+
+  <label for="fade">Old annotations fade to</label>
+  <select id="fade">
+    <option value="0.35">35% opacity (default)</option>
+    <option value="0.6">60% opacity</option>
+    <option value="1">100% — keep them fully visible</option>
+  </select>
+
+  <div class="row" style="margin-top:16px">
+    <button id="save">Save</button><span id="saved">Saved ✓</span>
+  </div>
+
+  <label>Hotkey</label>
+  <div class="row">
+    <button class="secondary" id="hotkeyBtn">Change Alt+Shift+A</button>
+    <span class="hint">Opens Chrome's extension shortcut settings.</span>
+  </div>
+
+  <div class="dev">
+    <label for="fixture">Developer</label>
+    <div class="row">
+      <input type="checkbox" id="fixture" style="width:auto" />
+      <span class="hint">Fixture lesson (plays canned steps, ignores the backend) — for overlay testing.</span>
+    </div>
+  </div>
+
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>
