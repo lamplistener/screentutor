@@ -47,6 +47,10 @@ export type LessonContext = z.infer<typeof LessonContext>;
 export const AskMessage = z.object({
   type: z.literal('ASK'),
   question: z.string().min(1).max(500),
+  // Consolidated protocol shape (schema.ts Msg.ASK): the full LessonContext.
+  // Validated here on receipt; the SW uses it directly when present.
+  context: LessonContext.optional(),
+  // Legacy flat fields (kept until @chalk's content + popup all send context).
   pageMap: z.array(PageMapItem).max(150).optional(),
   viewport: z.tuple([z.number(), z.number()]).optional(),
   url: z.string().optional(),

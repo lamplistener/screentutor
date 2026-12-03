@@ -23,7 +23,7 @@ import {
   requestTab,
   postTab
 } from '../shared/messages';
-import { captureScreenshot } from './capture';
+import { captureScreenshot, captureFromBase64 } from './capture';
 import { streamLesson, type LessonStreamHandle } from './llm';
 
 const DEFAULT_BACKEND_URL = 'http://localhost:8787';
@@ -58,6 +58,18 @@ async function getInstallId(): Promise<string> {
 async function isFixtureMode(): Promise<boolean> {
   const stored = await chrome.storage.local.get('fixtureMode');
   return stored.fixtureMode === true;
+}
+
+const LEVELS = ['beginner', 'intermediate', 'advanced'] as const;
+type LessonLevel = (typeof LEVELS)[number];
+
+/** Lesson depth for the proxy prompt (schema.ts LessonRequest.level). */
+async function getLessonLevel(): Promise<LessonLevel> {
+  const stored = await chrome.storage.local.get('lessonLevel');
+  const value = stored.lessonLevel;
+  return typeof value === 'string' && (LEVELS as readonly string[]).includes(value)
+    ? (value as LessonLevel)
+    : 'beginner';
 }
 
 /* ---------- lesson lifecycle ---------- */
@@ -98,11 +110,14 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
   }
 
   try {
-    // 1. Lesson context — use what came with ASK, pull the rest from the tab.
-    //    A missing context degrades to screenshot-only mode (brief section 8.7),
-    //    it never blocks the lesson.
+    // 1. Lesson context — prefer the consolidated ASK shape (schema.ts Msg:
+    //    {question, context}), fall back to legacy flat fields, else pull from
+    //    the tab. A missing context degrades to screenshot-only mode (brief
+    //    section 8.7), it never blocks the lesson.
     let context: LessonContext | null = null;
-    if (msg.pageMap || msg.viewport || msg.url || msg.title || msg.redactRects) {
+    if (msg.context) {
+      context = msg.context; // validated on receipt by AskMessage
+    } else if (msg.pageMap || msg.viewport || msg.url || msg.title || msg.redactRects) {
       const merged = LessonContext.safeParse({
         pageMap: msg.pageMap ?? [],
         viewport: msg.viewport ?? [1280, 800],
@@ -125,17 +140,35 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
     //    an activeTab gesture (tech-lead integration aid; production flow
     //    is unchanged).
     const redactRects = (context?.redactRects ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
+    // Grid burn targets: chart/image PageMap items (brief section 8.4) — the
+    // model references them with {"grid":"D4","of":"<id>"}; capped to keep
+    // the screenshot readable and the payload sane.
+    const gridTargets = (context?.pageMap ?? [])
+      .filter((p) => p.kind === 'chart' || p.kind === 'image')
+      .slice(0, 8)
+      .map((p) => ({ id: p.id, rect: p.rect }));
+    // DEV BYPASS: storage 'devScreenshot' (base64/data URL) replaces the live
+    // capture so automation can exercise the pipeline without an activeTab
+    // gesture (tech-lead integration aid) — routed through the SAME
+    // downscale/redact/grid-burn pipeline as production.
     const devStored = await chrome.storage.local.get('devScreenshot');
     const shot = typeof devStored.devScreenshot === 'string' && devStored.devScreenshot.length > 500
-      ? { base64: devStored.devScreenshot, width: context?.viewport[0] ?? 1280, height: context?.viewport[1] ?? 720 }
+      ? await captureFromBase64(
+          devStored.devScreenshot,
+          { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
+          redactRects,
+          gridTargets
+        )
       : await captureScreenshot(
           { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
-          redactRects
+          redactRects,
+          gridTargets
         );
 
     // 3. Validate the full wire payload before it leaves the extension.
     const candidate = LessonRequest.safeParse({
       question: msg.question,
+      level: await getLessonLevel(),
       screenshotBase64: shot.base64,
       pageMap: context?.pageMap ?? [],
       viewport: context?.viewport ?? [1280, 800],

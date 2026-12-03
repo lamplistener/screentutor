@@ -5,10 +5,11 @@
 // fixtureMode. The content overlay reads inkColor/fadeOpacity/voiceURI from
 // storage directly; the SW reads backendUrl (proxy URL) and fixtureMode.
 
-const KEYS = ['backendUrl', 'voiceURI', 'inkColor', 'fadeOpacity', 'fixtureMode'] as const;
+const KEYS = ['backendUrl', 'voiceURI', 'inkColor', 'fadeOpacity', 'fixtureMode', 'lessonLevel'] as const;
 
 const backendUrl = document.getElementById('backendUrl') as HTMLInputElement;
 const voiceSelect = document.getElementById('voice') as HTMLSelectElement;
+const levelSelect = document.getElementById('level') as HTMLSelectElement;
 const inkColor = document.getElementById('inkColor') as HTMLInputElement;
 const fade = document.getElementById('fade') as HTMLSelectElement;
 const fixture = document.getElementById('fixture') as HTMLInputElement;
@@ -34,6 +35,9 @@ async function load(): Promise<void> {
   inkColor.value = typeof s.inkColor === 'string' && s.inkColor ? s.inkColor : '#5b3fd1';
   fade.value = typeof s.fadeOpacity === 'number' ? String(s.fadeOpacity) : '0.35';
   fixture.checked = s.fixtureMode === true;
+  const level = typeof s.lessonLevel === 'string' && ['beginner', 'intermediate', 'advanced'].includes(s.lessonLevel)
+    ? s.lessonLevel : 'beginner';
+  levelSelect.value = level;
   populateVoices(typeof s.voiceURI === 'string' ? s.voiceURI : '');
 }
 
@@ -44,7 +48,8 @@ document.getElementById('save')?.addEventListener('click', async () => {
     voiceURI: voiceSelect.value,
     inkColor: inkColor.value,
     fadeOpacity: Number(fade.value),
-    fixtureMode: fixture.checked
+    fixtureMode: fixture.checked,
+    lessonLevel: levelSelect.value
   });
   saved.style.visibility = 'visible';
   setTimeout(() => { saved.style.visibility = 'hidden'; }, 1600);
