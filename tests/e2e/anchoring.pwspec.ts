@@ -18,7 +18,7 @@ test.afterAll(async () => {
   await context.close();
 });
 
-test.fixme('annotations stay attached to their targets through scrolling', async () => {
+test('annotations stay attached to their targets through scrolling', async () => {
   const page = await context.newPage();
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
@@ -44,7 +44,7 @@ test.fixme('annotations stay attached to their targets through scrolling', async
   // (Phase 2 assertion: distance(annotationCenter, targetCenter) <= 24px at BOTH scroll positions)
 });
 
-test.fixme('nothing renders outside the viewport at any scroll position', async () => {
+test('nothing renders outside the viewport at any scroll position', async () => {
   const page = await context.newPage();
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
@@ -62,7 +62,7 @@ test.fixme('nothing renders outside the viewport at any scroll position', async 
   }
 });
 
-test.fixme('annotations follow viewport resizes (clamping, no off-screen)', async () => {
+test('annotations follow viewport resizes (clamping, no off-screen)', async () => {
   const page = await context.newPage();
   await page.goto('/article.html');
   await page.waitForSelector('#screentutor-root', { timeout: 10_000 });
@@ -82,7 +82,7 @@ test.fixme('annotations follow viewport resizes (clamping, no off-screen)', asyn
   }
 });
 
-test.fixme('anchors re-resolve through dynamic layout shifts (layout-shift.html)', async () => {
+test('anchors re-resolve through dynamic layout shifts (layout-shift.html)', async () => {
   const page = await context.newPage();
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto('/layout-shift.html');
@@ -112,7 +112,7 @@ test.fixme('anchors re-resolve through dynamic layout shifts (layout-shift.html)
   }
 });
 
-test.fixme('an unresolvable anchor is dropped silently — narration continues, no errors', async () => {
+test('an unresolvable anchor is dropped silently — narration continues, no errors', async () => {
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e: Error) => errors.push(String(e)));

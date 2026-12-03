@@ -7,10 +7,11 @@
 // Safety (section 8.8): steps validate with zod here too; renderers never
 // throw (every draw is guarded); unresolvable anchors drop silently and the
 // narration always plays.
-import { Step, type Action, type Step as StepType } from '../../shared/schema';
-import { resolveAnchor, type AnchorContext } from '../anchor';
+import { Step, type Action, type Step as StepType, type Target } from '../../shared/schema';
+import { invalidateAnchorIndex, resolveTarget, type AnchorContext, type TargetResolution } from '../anchor';
+import type { PageMap } from '../pagemap/build';
 import type { Rect } from '../layout';
-import { rectCenter } from '../layout';
+import { rectCenter, rectsEqual, unionRects, placeDiagramCard } from '../layout';
 import { drawArrow } from '../overlay/renderers/arrow';
 import { drawBadge } from '../overlay/renderers/badge';
 import { drawCircle } from '../overlay/renderers/circle';
@@ -36,8 +37,25 @@ interface StepGroup {
   nodes: Element[];
 }
 
+/** One live annotation tracked by the re-render loop (section 8.5). */
+interface Registration {
+  node: Element;
+  action: Action;
+  /** The target to re-resolve on every frame (null for diagram cards). */
+  target: Target | null;
+  /** Secondary target for arrows (resolved at draw time). */
+  toTarget: Target | null;
+  lastRects: Rect[] | null;
+  faded: boolean;
+  lastRedrawAt: number;
+}
+
 const FADE_OLD = '0.35';
 const ACTION_DRAW_MS = 0.6; // actions land across the first 60% of narration
+const REDRAW_THROTTLE_MS = 120; // one re-anchor per annotation per ~120ms
+const MUTATION_DEBOUNCE_MS = 100;
+const SETTLE_STABLE_MS = 100; // scroll position unchanged for this long
+const SETTLE_TIMEOUT_MS = 1500;
 
 export class Player {
   private queue: StepType[] = [];
@@ -45,13 +63,65 @@ export class Player {
   private running = false;
   private stateValue: PlayerState = 'idle';
   private groups: StepGroup[] = []; // one per played step, in order
+  private registrations: Registration[] = [];
   private timers: number[] = [];
   private sleepResolves: Array<() => void> = [];
   private anchorCtx: AnchorContext;
+  private pageMap: PageMap | null = null;
+  private rafId = 0;
+  private mutationObserver: MutationObserver | null = null;
+  private mutationDebounce = 0;
+  private resizeObserver: ResizeObserver | null = null;
+  private scrollListener: (() => void) | null = null;
 
   constructor(private deps: PlayerDeps) {
     this.anchorCtx = { viewport: { w: window.innerWidth, h: window.innerHeight } };
     ensureHaloFilter(deps.svgLayer);
+    this.installObservers();
+  }
+
+  /** The PageMap built for the current question — lesson target ids resolve
+   * through its WeakRef map. */
+  setPageMap(pm: PageMap | null): void {
+    this.pageMap = pm;
+    this.anchorCtx.getElementById = pm ? (id) => pm.lookup(id) : undefined;
+  }
+
+  /** section 8.5 invalidation plumbing: the MutationObserver re-indexes the
+   * text cache (debounced); scroll (capture-phase, catches nested scrollers)
+   * and ResizeObserver feed the per-frame re-resolve loop. */
+  private installObservers(): void {
+    if (typeof MutationObserver !== 'undefined' && !this.mutationObserver) {
+      try {
+        this.mutationObserver = new MutationObserver(() => {
+          clearTimeout(this.mutationDebounce);
+          this.mutationDebounce = window.setTimeout(() => invalidateAnchorIndex(), MUTATION_DEBOUNCE_MS);
+        });
+        this.mutationObserver.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true
+        });
+      } catch {
+        this.mutationObserver = null;
+      }
+    }
+    if (typeof ResizeObserver !== 'undefined' && !this.resizeObserver) {
+      try {
+        // element resize -> geometry changed -> re-render pass (the loop also
+        // catches it via rectsEqual on the next frame; this makes it immediate)
+        this.resizeObserver = new ResizeObserver(() => this.renderOnce());
+      } catch {
+        this.resizeObserver = null;
+      }
+    }
+    if (!this.scrollListener) {
+      // capture phase catches nested scrollers too. Text does NOT change on
+      // scroll — only geometry — so the cached text index stays valid and
+      // this just runs a cheap resolve+compare pass.
+      this.scrollListener = () => this.renderOnce();
+      window.addEventListener('scroll', this.scrollListener, { capture: true, passive: true });
+    }
   }
 
   get state(): PlayerState {
@@ -115,20 +185,33 @@ export class Player {
     const words = step.narration.split(/\s+/).filter(Boolean);
     const duration = Math.max(2400, words.length * 260);
 
-    // resolve every action's anchor UP FRONT; unresolvable ones drop silently
-    // but the narration still plays (section 8.8)
+    // resolve every action's anchor UP FRONT with live element refs
+    // (ResizeObserver + scrollIntoView need them); unresolvable ones drop
+    // silently but the narration still plays (section 8.8)
     interface Prepared {
       action: Action;
+      resolution: TargetResolution | null;
       rects: Rect[] | null;
     }
     const prepared: Prepared[] = [];
     for (const action of step.actions) {
       try {
-        prepared.push({ action, rects: this.resolveAction(action) });
+        const resolution = this.resolveAction(action);
+        prepared.push({
+          action,
+          resolution,
+          rects: resolution && resolution.rects.length ? resolution.rects : null
+        });
       } catch (e) {
         devLog('anchor resolution failed, action dropped:', e);
       }
     }
+
+    // OFF-SCREEN HANDLING (section 8.5): if the step's targets sit outside the
+    // viewport, scroll them into view and wait for the scroll to settle before
+    // drawing anything. If it still cannot be shown, skip the drawing and keep
+    // narrating.
+    await this.ensureStepVisible(prepared);
 
     // orb glides to the step's target: orbTarget if it resolves, else the
     // first resolvable action's center
@@ -145,13 +228,14 @@ export class Player {
     this.deps.caption.show('');
     this.revealWords(words, duration);
 
-    // draw actions staggered across the first ~60% of the narration
+    // draw actions staggered across the first ~60% of the narration; actions
+    // that are still fully off-viewport after the settle flow are skipped
     const drawable = prepared.filter(
       (p) => p.rects || p.action.type === 'clear' || p.action.type === 'diagram'
     );
     drawable.forEach((p, i) => {
       const at = (duration * ACTION_DRAW_MS * i) / Math.max(1, drawable.length);
-      this.timers.push(window.setTimeout(() => this.draw(p.action, p.rects, prepared), at));
+      this.timers.push(window.setTimeout(() => this.draw(p.action, p.resolution, p.rects, prepared), at));
     });
 
     await this.sleep(duration);
@@ -163,26 +247,122 @@ export class Player {
     for (let i = 0; i < this.groups.length - 1; i++) {
       for (const node of this.groups[i].nodes) {
         (node as SVGElement | HTMLElement).style.opacity = FADE_OLD;
+        const reg = this.registrations.find((r) => r.node === node);
+        if (reg) reg.faded = true;
+      }
+    }
+    this.startLoop();
+  }
+
+  /** section 8.5: scroll off-screen targets into view and wait until the
+   * position is stable (unchanged ~100ms, 1.5s timeout) before drawing. */
+  private async ensureStepVisible(
+    prepared: Array<{ action: Action; resolution: TargetResolution | null; rects: Rect[] | null }>
+  ): Promise<void> {
+    const vh = window.innerHeight;
+    const vw = window.innerWidth;
+    const allRects: Rect[] = [];
+    for (const p of prepared) {
+      if (p.rects) allRects.push(...p.rects);
+    }
+    const union = unionRects(allRects);
+    if (!union) return;
+    const margin = 8;
+    const fullyVisible =
+      union.x >= 0 && union.y >= 0 &&
+      union.x + union.w <= vw && union.y + union.h <= vh;
+    if (fullyVisible) return;
+
+    // scroll the FIRST anchor element with a live reference
+    const el = prepared.find((p) => p.resolution?.element)?.resolution?.element || null;
+    if (!el || typeof el.scrollIntoView !== 'function') return;
+    try {
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } catch {
+      return;
+    }
+    const settled = await this.waitForScrollSettle();
+    if (this.stateValue === 'interrupted') return;
+    if (settled) {
+      // re-resolve everything post-scroll — rects moved with the page
+      for (const p of prepared) {
+        try {
+          p.resolution = this.resolveAction(p.action);
+          p.rects = p.resolution && p.resolution.rects.length ? p.resolution.rects : null;
+        } catch {
+          p.rects = null;
+        }
+      }
+    }
+    // drop actions whose rects are now still fully off-viewport (unshowable)
+    for (const p of prepared) {
+      if (!p.rects) continue;
+      const u = unionRects(p.rects);
+      if (u && (u.y >= vh || u.y + u.h <= 0 || u.x >= vw || u.x + u.w <= 0)) {
+        devLog('action still off-viewport after scroll, skipped:', p.action.type);
+        p.rects = null;
+        p.resolution = null;
       }
     }
   }
 
+  /** Wait until the page stops scrolling: position unchanged for
+   * SETTLE_STABLE_MS (grace time so smooth scroll can begin), bounded by
+   * SETTLE_TIMEOUT_MS. */
+  private waitForScrollSettle(): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const t0 = Date.now();
+      let lastY = window.scrollY;
+      let lastX = window.scrollX;
+      let lastChange = Date.now();
+      const tick = () => {
+        if (this.stateValue === 'interrupted') {
+          resolve(false);
+          return;
+        }
+        const now = Date.now();
+        if (window.scrollY !== lastY || window.scrollX !== lastX) {
+          lastY = window.scrollY;
+          lastX = window.scrollX;
+          lastChange = now;
+        }
+        const elapsed = now - t0;
+        if ((elapsed > 150 && now - lastChange >= SETTLE_STABLE_MS) || elapsed >= SETTLE_TIMEOUT_MS) {
+          resolve(true);
+          return;
+        }
+        const t = window.setTimeout(tick, 50);
+        this.timers.push(t);
+      };
+      tick();
+    });
+  }
+
   private safeResolve(target: unknown): Rect[] | null {
     try {
-      return resolveAnchor(target as never, this.anchorCtx);
+      const r = resolveTarget(target as never, this.anchorCtx);
+      return r && r.rects.length ? r.rects : null;
     } catch {
       return null;
     }
   }
 
-  private resolveAction(action: Action): Rect[] | null {
+  private resolveAction(action: Action): TargetResolution | null {
     switch (action.type) {
       case 'arrow':
-        return this.safeResolve(action.from); // `to` resolved at draw time
+        return this.safeTarget(action.from); // `to` resolved at draw time
       case 'path':
-        return this.safeResolve({ target: action.of });
+        return this.safeTarget({ target: action.of });
       default:
-        return 'anchor' in action && action.anchor ? this.safeResolve(action.anchor) : null;
+        return 'anchor' in action && action.anchor ? this.safeTarget(action.anchor) : null;
+    }
+  }
+
+  private safeTarget(target: Target): TargetResolution | null {
+    try {
+      return resolveTarget(target, this.anchorCtx);
+    } catch {
+      return null;
     }
   }
 
@@ -195,11 +375,14 @@ export class Player {
     });
   }
 
-  /** Draw one action. NEVER throws — failures drop the action silently. */
+  /** Draw one action. NEVER throws — failures drop the action silently.
+   * Drawn nodes are REGISTERED with their target so the re-render loop can
+   * re-anchor them (section 8.5). */
   private draw(
     action: Action,
+    resolution: TargetResolution | null,
     rects: Rect[] | null,
-    prepared: Array<{ action: Action; rects: Rect[] | null }>
+    prepared: Array<{ action: Action; resolution: TargetResolution | null; rects: Rect[] | null }>
   ): void {
     const ctx: RenderCtx = {
       svg: this.deps.svgLayer,
@@ -207,29 +390,38 @@ export class Player {
       viewport: { w: window.innerWidth, h: window.innerHeight }
     };
     let node: Element | null = null;
+    let target: Target | null = null;
+    let toTarget: Target | null = null;
     try {
       switch (action.type) {
         case 'circle':
+          target = action.anchor ?? null;
           node = drawCircle(ctx, rects);
           break;
         case 'highlight':
+          target = action.anchor ?? null;
           node = drawHighlight(ctx, rects);
           break;
         case 'badge':
+          target = action.anchor ?? null;
           node = drawBadge(ctx, rects, action.n);
           break;
         case 'label': {
+          target = action.anchor ?? null;
           // labels avoid overlapping what this step already drew
           const occupied = this.currentStepRects();
           node = drawLabel(ctx, rects, action.text, occupied);
           break;
         }
         case 'arrow': {
-          const toRects = this.safeResolve(action.to);
+          target = action.from;
+          toTarget = action.to;
+          const toRects = this.safeTarget(action.to)?.rects || null;
           node = drawArrow(ctx, rects, toRects, this.groups.length % 2 === 1);
           break;
         }
         case 'path':
+          target = { target: action.of };
           node = drawPath(ctx, rects, action.points);
           break;
         case 'diagram': {
@@ -237,6 +429,7 @@ export class Player {
           const result = drawDiagram(ctx, action.svg, action.caption, avoid);
           if (result) {
             this.track(result.card);
+            this.register(result.card, action, null, null, [result.rect]);
             return;
           }
           break;
@@ -251,7 +444,174 @@ export class Player {
       devLog('renderer threw, action dropped:', e);
       node = null;
     }
-    if (node) this.track(node);
+    if (node) {
+      this.track(node);
+      this.register(node, action, target, toTarget, rects);
+    }
+  }
+
+  private register(
+    node: Element,
+    action: Action,
+    target: Target | null,
+    toTarget: Target | null,
+    rects: Rect[] | null
+  ): void {
+    if (!target && action.type !== 'diagram') return;
+    this.registrations.push({
+      node,
+      action,
+      target,
+      toTarget,
+      lastRects: rects,
+      faded: false,
+      lastRedrawAt: 0
+    });
+    // anchor elements feed the ResizeObserver
+    const el = (target && this.safeTarget(target)?.element) || null;
+    if (el && this.resizeObserver) {
+      try {
+        this.resizeObserver.observe(el);
+      } catch {
+        /* already observed */
+      }
+    }
+  }
+
+  /** section 8.5 re-render loop: re-resolve every live annotation each frame;
+   * redraw only when its resolved rect actually changed (rectsEqual gate +
+   * a per-annotation throttle so scrolling does not spam roughjs redraws).
+   * Unresolvable anchors fade out gracefully. */
+  private startLoop(): void {
+    if (this.rafId) return;
+    const tick = () => {
+      try {
+        this.renderOnce();
+      } catch (e) {
+        devLog('render loop iteration failed:', e);
+      }
+      if (this.registrations.length === 0) {
+        this.rafId = 0;
+        return;
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private renderOnce(): void {
+    const now = Date.now();
+    for (let i = this.registrations.length - 1; i >= 0; i--) {
+      const reg = this.registrations[i];
+      if (!reg.node.isConnected) {
+        this.registrations.splice(i, 1);
+        continue;
+      }
+      if (reg.action.type === 'diagram') {
+        // the card re-clamps instead of redrawing (pure position update)
+        this.reclampCard(reg);
+        continue;
+      }
+      if (!reg.target) continue;
+      const rects = this.safeTarget(reg.target)?.rects || null;
+      if (!rects || rects.length === 0) {
+        // anchor gone (virtualized lists etc.) -> fade out gracefully
+        this.fadeOutRegistration(reg);
+        this.registrations.splice(i, 1);
+        continue;
+      }
+      const newUnion = unionRects(rects);
+      const oldUnion = reg.lastRects ? unionRects(reg.lastRects) : null;
+      const changed = !newUnion || !oldUnion || !rectsEqual(newUnion, oldUnion);
+      if (changed && now - reg.lastRedrawAt >= REDRAW_THROTTLE_MS) {
+        reg.lastRedrawAt = now;
+        reg.lastRects = rects;
+        this.redraw(reg, rects);
+      }
+    }
+  }
+
+  private redraw(reg: Registration, rects: Rect[]): void {
+    const opacity = (reg.node as SVGElement | HTMLElement).style.opacity;
+    const parent = reg.node.parentNode;
+    reg.node.remove();
+    const ctx: RenderCtx = {
+      svg: this.deps.svgLayer,
+      ui: this.deps.uiLayer,
+      viewport: { w: window.innerWidth, h: window.innerHeight }
+    };
+    let node: Element | null = null;
+    try {
+      switch (reg.action.type) {
+        case 'circle':
+          node = drawCircle(ctx, rects);
+          break;
+        case 'highlight':
+          node = drawHighlight(ctx, rects);
+          break;
+        case 'badge':
+          node = drawBadge(ctx, rects, reg.action.n);
+          break;
+        case 'label': {
+          const occupied = this.currentStepRects().filter((r) => !rects.some((n) => n === r));
+          node = drawLabel(ctx, rects, reg.action.text, occupied);
+          break;
+        }
+        case 'arrow': {
+          const toRects = reg.toTarget ? this.safeTarget(reg.toTarget)?.rects || null : null;
+          node = drawArrow(ctx, rects, toRects, false);
+          break;
+        }
+        case 'path':
+          node = drawPath(ctx, rects, reg.action.points);
+          break;
+        default:
+          return;
+      }
+    } catch (e) {
+      devLog('re-render draw failed:', e);
+      node = null;
+    }
+    if (node && parent) {
+      // replace in the same group (keep fade tier); instant appear, no
+      // draw-on replay — the stroke already exists on screen
+      parent.appendChild(node);
+      const group = this.groups.find((g) => g.nodes.includes(reg.node));
+      if (group) {
+        const gi = group.nodes.indexOf(reg.node);
+        group.nodes[gi] = node;
+      }
+      (node as SVGElement | HTMLElement).style.opacity = opacity || '1';
+      const ri = this.registrations.indexOf(reg);
+      if (ri >= 0) this.registrations[ri] = { ...reg, node, lastRects: rects };
+    }
+  }
+
+  private reclampCard(reg: Registration): void {
+    // diagram card: keep it in a corner that does not cover the live target
+    const card = reg.node as HTMLElement;
+    if (!card.isConnected) return;
+    const w = card.getBoundingClientRect().width || 320;
+    const h = card.getBoundingClientRect().height || 250;
+    const avoid = reg.lastRects ? unionRects(reg.lastRects) : null;
+    const rect = placeDiagramCard({ w, h }, { w: window.innerWidth, h: window.innerHeight }, avoid);
+    card.style.left = Math.round(rect.x) + 'px';
+    card.style.top = Math.round(rect.y) + 'px';
+  }
+
+  private fadeOutRegistration(reg: Registration): void {
+    try {
+      (reg.node as SVGElement | HTMLElement).style.transition = 'opacity 300ms ease';
+      (reg.node as SVGElement | HTMLElement).style.opacity = '0';
+      const t = window.setTimeout(() => reg.node.remove(), 320);
+      this.timers.push(t);
+    } catch {
+      try {
+        reg.node.remove();
+      } catch {
+        /* already gone */
+      }
+    }
   }
 
   private track(node: Element): void {
@@ -305,6 +665,47 @@ export class Player {
       for (const node of g.nodes) node.remove();
     }
     this.groups = [];
+    this.registrations = [];
+    this.stopLoop();
+    if (this.resizeObserver) {
+      try {
+        this.resizeObserver.disconnect();
+      } catch {
+        /* noop */
+      }
+    }
+  }
+
+  private stopLoop(): void {
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  private teardownObservers(): void {
+    this.stopLoop();
+    if (this.mutationObserver) {
+      try {
+        this.mutationObserver.disconnect();
+      } catch {
+        /* noop */
+      }
+      this.mutationObserver = null;
+    }
+    if (this.resizeObserver) {
+      try {
+        this.resizeObserver.disconnect();
+      } catch {
+        /* noop */
+      }
+      this.resizeObserver = null;
+    }
+    if (this.scrollListener) {
+      window.removeEventListener('scroll', this.scrollListener, true);
+      this.scrollListener = null;
+    }
+    clearTimeout(this.mutationDebounce);
   }
 
   /** Stream finished: everything played cleanly. */
@@ -328,7 +729,8 @@ export class Player {
   }
 
   /** User interrupt (Esc / new question): clean cancellation — timers, sleeps,
-   * drawings, queue all go (section 7 / 11). */
+   * drawings and queue all go (section 7 / 11). The observers and text index
+   * SURVIVE: the next lesson needs them. Full teardown happens in destroy(). */
   interrupt(): void {
     this.wakeSleeps();
     this.clearTimers();
@@ -339,6 +741,12 @@ export class Player {
     this.deps.caption.hide();
     this.deps.orb.setState('idle');
     this.running = false;
+  }
+
+  /** Overlay unmount: everything stops, observers disconnect. */
+  destroy(): void {
+    this.interrupt();
+    this.teardownObservers();
   }
 
   private wakeSleeps(): void {

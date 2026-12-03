@@ -3,10 +3,30 @@
 import { Orb } from './orb';
 import { Caption } from './caption';
 import { Player } from '../player/player';
+import { buildPageMap, collectRedactRects, type PageMap } from '../pagemap/build';
+import { LessonContextMessage, type LessonContext } from '../../shared/messages';
 
 export interface Overlay {
   unmount: () => void;
   player: Player;
+}
+
+/** Build the LessonContext the SW needs for a lesson: the PageMap for the
+ * CURRENT viewport, credential-field rects, viewport/url/title. Returns the
+ * PageMap itself too — the player holds it so lesson target ids keep
+ * resolving through its WeakRef map. */
+function buildLessonContext(): { context: LessonContext; pageMap: PageMap } {
+  const pageMap = buildPageMap();
+  return {
+    context: {
+      pageMap: pageMap.items,
+      viewport: [window.innerWidth || 1280, window.innerHeight || 720],
+      url: window.location.href,
+      title: (document.title || '').slice(0, 200),
+      redactRects: collectRedactRects()
+    },
+    pageMap
+  };
 }
 
 export function mount(): Overlay {
@@ -34,9 +54,24 @@ export function mount(): Overlay {
   const caption = new Caption(uiLayer, orb);
   const player = new Player({ svgLayer, uiLayer, orb, caption });
 
-  // placeholder question path until the popup lands: orb double-click asks
+  // the PageMap built for the latest question lives here so lesson target ids
+  // keep resolving through its WeakRef map for the whole lesson
+  let currentPageMap: PageMap | null = null;
+
+  // ask from the orb: attach the LessonContext so the SW skips the round-trip
   orb.onAsk = (q) => {
-    chrome.runtime.sendMessage({ type: 'ASK', question: q }).catch(() => {});
+    const { context, pageMap } = buildLessonContext();
+    currentPageMap = pageMap;
+    player.setPageMap(pageMap);
+    chrome.runtime.sendMessage({
+      type: 'ASK',
+      question: q,
+      pageMap: context.pageMap,
+      viewport: context.viewport,
+      url: context.url,
+      title: context.title,
+      redactRects: context.redactRects
+    }).catch(() => {});
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -52,6 +87,29 @@ export function mount(): Overlay {
   };
   chrome.runtime.onMessage.addListener(onStep);
 
+  // section 7: the SW pulls the LessonContext from this tab before capturing.
+  // The response is synchronous (the PageMap walk is fast), and the PageMap is
+  // kept alive so the lesson's target ids resolve against it.
+  const onContextRequest = (
+    msg: unknown,
+    _sender: unknown,
+    sendResponse: (r: unknown) => void
+  ): boolean => {
+    const m = msg as { type?: string };
+    if (m?.type !== 'REQUEST_LESSON_CONTEXT') return false;
+    try {
+      const { context, pageMap } = buildLessonContext();
+      currentPageMap = pageMap;
+      player.setPageMap(pageMap);
+      LessonContextMessage.parse({ type: 'LESSON_CONTEXT', context }); // self-check
+      sendResponse({ type: 'LESSON_CONTEXT', context });
+    } catch {
+      sendResponse(null); // degrades to screenshot-only mode (section 8.7)
+    }
+    return false; // responded synchronously
+  };
+  chrome.runtime.onMessage.addListener(onContextRequest);
+
   const onResize = () => {
     svgLayer.setAttribute('width', String(window.innerWidth));
     svgLayer.setAttribute('height', String(window.innerHeight));
@@ -61,13 +119,15 @@ export function mount(): Overlay {
   return {
     player,
     unmount() {
-      player.interrupt();
+      player.destroy();
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
       chrome.runtime.onMessage.removeListener(onStep);
+      chrome.runtime.onMessage.removeListener(onContextRequest);
       orb.destroy();
       caption.destroy();
       host.remove();
+      void currentPageMap;
     }
   };
 }

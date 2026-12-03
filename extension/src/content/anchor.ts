@@ -2,16 +2,30 @@
 // rects. Anchors store REFERENCES (element / range / region spec) and are
 // recomputed on every call — pixels are never cached. Also hosts the pure
 // region/grid mappings (tests/unit/anchor.region.test.ts / anchor.grid.test.ts).
+//
+// Text matching runs over a CACHED text index (built once, invalidated by the
+// player's MutationObserver) so the re-render loop can re-resolve every frame
+// cheaply. Normalized offsets map back to RAW node offsets per node —
+// whitespace collapsing would otherwise drift annotations off-target
+// (@breaker's MEDIUM finding, fixed by walking collapsed runs).
 import type { Target } from '../shared/schema';
 import type { Rect } from './layout';
 import { unionRects } from './layout';
-import { normalizeText } from './pagemap/textsearch';
+import { findText, normalizeText } from './pagemap/textsearch';
 
 export interface AnchorContext {
-  /** PageMap id -> live element (Phase 2). */
+  /** PageMap id -> live element (built per question by pagemap/build.ts). */
   getElementById?: (id: string) => Element | null;
   /** Viewport size at render time (grid fallback span). */
   viewport: { w: number; h: number };
+}
+
+/** What the player needs beyond rects: an element reference for
+ * ResizeObserver/scrollIntoView, and the Range for text anchors. */
+export interface TargetResolution {
+  rects: Rect[];
+  element: Element | null;
+  range: Range | null;
 }
 
 /** Region mapping (section 8.2/8.3): fractional box of an element's own
@@ -60,10 +74,53 @@ function isEditableField(el: Element | null): boolean {
   return tag === 'TEXTAREA' || tag === 'INPUT' || type === 'password';
 }
 
-/** Collect visible text nodes outside our overlay, in document order. */
-function textNodes(root: ParentNode): Text[] {
-  const out: Text[] = [];
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+/* ---------- cached text index ---------- */
+
+/** One text node with its normalized text and a normalized->raw offset map. */
+interface NodeNorm {
+  node: Text;
+  norm: string;
+  /** normToRaw[k] = raw index of the source char for normalized char k.
+   * Whitespace runs collapse to ONE space mapped to the run's FIRST char. */
+  normToRaw: number[];
+  /** Raw index one past the last character. */
+  rawEnd: number;
+}
+
+interface TextIndex {
+  nodes: NodeNorm[];
+  /** All node texts joined with single spaces (one separator per node). */
+  joined: string;
+  /** joined-string start offset of each node's slice. */
+  starts: number[];
+}
+
+function buildNodeNorm(node: Text): NodeNorm {
+  const raw = node.nodeValue || '';
+  const normChars: string[] = [];
+  const normToRaw: number[] = [];
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (/\s/.test(ch)) {
+      normChars.push(' ');
+      normToRaw.push(i);
+      while (i < raw.length && /\s/.test(raw[i])) i++;
+    } else {
+      const lower = ch.toLowerCase();
+      for (const c of lower) {
+        normChars.push(c);
+        normToRaw.push(i);
+      }
+      i++;
+    }
+  }
+  return { node, norm: normChars.join(''), normToRaw, rawEnd: raw.length };
+}
+
+function collectTextNodes(): NodeNorm[] {
+  const out: NodeNorm[] = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   let node = walker.nextNode() as Text | null;
   while (node) {
     const parent = node.parentElement;
@@ -74,65 +131,35 @@ function textNodes(root: ParentNode): Text[] {
       !isEditableField(parent) &&
       (node.nodeValue || '').trim().length > 0
     ) {
-      out.push(node);
+      out.push(buildNodeNorm(node));
     }
     node = walker.nextNode() as Text | null;
   }
   return out;
 }
 
-interface TextOffset {
-  startNode: Text;
-  startOffset: number;
-  endNode: Text;
-  endOffset: number;
+let cachedIndex: TextIndex | null = null;
+let indexDirty = true;
+
+/** Invalidate the cached text index — called by the player's MutationObserver
+ * (debounced ~100ms) so dynamic pages re-index. */
+export function invalidateAnchorIndex(): void {
+  indexDirty = true;
 }
 
-/** Locate `needle` (normalized) across the concatenated normalized text of
- * `nodes`, mapping back to node-local offsets. Handles matches spanning
- * multiple text nodes. */
-function locateText(nodes: Text[], needle: string): TextOffset | null {
-  if (!needle) return null;
-  const norm: string[] = [];
-  let joined = '';
-  for (const n of nodes) {
-    const s = normalizeText(n.nodeValue || '');
-    norm.push(s);
-    joined += s + ' ';
-  }
-  const idx = joined.indexOf(needle);
-  if (idx < 0) return null;
-  const endIdx = idx + needle.length;
-  let seen = 0;
-  let startNode: Text | null = null;
-  let startOffset = 0;
-  let endNode: Text | null = null;
-  let endOffset = 0;
-  for (let i = 0; i < nodes.length; i++) {
-    const len = norm[i].length;
-    const sliceStart = seen;
-    const sliceEnd = seen + len;
-    if (!startNode && idx >= sliceStart && idx <= sliceEnd) {
-      startNode = nodes[i];
-      startOffset = Math.min(idx - sliceStart, len);
+function getTextIndex(): TextIndex {
+  if (indexDirty || !cachedIndex) {
+    const nodes = collectTextNodes();
+    const starts: number[] = [];
+    let joined = '';
+    for (const n of nodes) {
+      starts.push(joined.length);
+      joined += n.norm + ' ';
     }
-    if (endIdx >= sliceStart && endIdx <= sliceEnd) {
-      endNode = nodes[i];
-      endOffset = Math.min(endIdx - sliceStart, len);
-    }
-    seen = sliceEnd + 1;
-    if (startNode && endNode) break;
+    cachedIndex = { nodes, joined, starts };
+    indexDirty = false;
   }
-  if (!startNode || !endNode) return null;
-  // normalized offsets are approximate when nodes carry irregular whitespace;
-  // clamp into the node's real length so the Range stays valid
-  const clampOff = (n: Text, off: number) => Math.min(off, (n.nodeValue || '').length);
-  return {
-    startNode,
-    startOffset: clampOff(startNode, startOffset),
-    endNode,
-    endOffset: clampOff(endNode, endOffset)
-  };
+  return cachedIndex;
 }
 
 /** Client rects of a Range, cleaned up: zero-size rects dropped; getClientRects
@@ -164,13 +191,72 @@ export function elementRects(el: Element): Rect[] {
   return [{ x: box.left, y: box.top, w: box.width, h: box.height }];
 }
 
+/* ---------- text span mapping (normalized -> raw offsets) ---------- */
+
+interface TextSpan {
+  startNode: Text;
+  startOffset: number; // RAW node-local offset
+  endNode: Text;
+  endOffset: number; // RAW node-local offset (exclusive)
+  score: number;
+}
+
+/** Map a match in the joined normalized string back to RAW node offsets.
+ * Per-node normToRaw maps walk collapsed whitespace runs, so the Range lands
+ * on the characters the model actually meant (fixes the ~100px drift when
+ * pages carry collapsed runs). */
+function spanFromMatch(index: TextIndex, start: number, end: number, score: number): TextSpan | null {
+  for (let k = 0; k < index.nodes.length; k++) {
+    const sliceStart = index.starts[k];
+    const len = index.nodes[k].norm.length;
+    const sliceEnd = sliceStart + len;
+    if (start >= sliceEnd) continue; // match entirely after this node
+    if (end <= sliceStart) break; // match entirely before this node
+    // first overlapping node carries the start
+    const first = index.nodes[k];
+    const localStart = Math.max(0, start - sliceStart);
+    let startNode: Text = first.node;
+    let startOffset: number;
+    if (localStart >= len) {
+      startOffset = first.rawEnd; // match begins at the separator — node end
+    } else {
+      startOffset = first.normToRaw[localStart];
+    }
+    // walk forward for the LAST overlapping node, which carries the end
+    let endNode: Text = first.node;
+    let endOffset = startOffset;
+    for (let j = k; j < index.nodes.length; j++) {
+      const s2 = index.starts[j];
+      const len2 = index.nodes[j].norm.length;
+      const e2 = s2 + len2;
+      if (end <= s2) break;
+      const nn = index.nodes[j];
+      const localEnd = Math.min(end - s2, len2);
+      if (localEnd > 0) {
+        endNode = nn.node;
+        endOffset = nn.normToRaw[localEnd - 1] + 1;
+      }
+    }
+    // clamp into the nodes' real lengths so the Range stays valid
+    const clamp = (n: Text, off: number) => Math.max(0, Math.min(off, (n.nodeValue || '').length));
+    return {
+      startNode,
+      startOffset: clamp(startNode, startOffset),
+      endNode,
+      endOffset: clamp(endNode, endOffset),
+      score
+    };
+  }
+  return null;
+}
+
 /**
- * Resolve a schema Target to live rects, or null when unresolvable
+ * Resolve a schema Target to live rects + refs, or null when unresolvable
  * (unresolvable targets are dropped silently by the player — never thrown).
  * Element ids go through the PageMap context when present, else the
  * [data-screentutor-id] bridge used by fixtures.
  */
-export function resolveAnchor(target: Target, ctx?: AnchorContext): Rect[] | null {
+export function resolveTarget(target: Target, ctx?: AnchorContext): TargetResolution | null {
   try {
     if ('target' in target) return resolveElementId(target.target, ctx);
     if ('textMatch' in target) return resolveTextMatch(target.textMatch);
@@ -182,6 +268,12 @@ export function resolveAnchor(target: Target, ctx?: AnchorContext): Rect[] | nul
   }
 }
 
+/** Rects-only convenience (kept for callers that need nothing else). */
+export function resolveAnchor(target: Target, ctx?: AnchorContext): Rect[] | null {
+  const r = resolveTarget(target, ctx);
+  return r && r.rects.length ? r.rects : null;
+}
+
 function findById(id: string, ctx?: AnchorContext): Element | null {
   return (
     (ctx?.getElementById ? ctx.getElementById(id) : null) ||
@@ -189,52 +281,58 @@ function findById(id: string, ctx?: AnchorContext): Element | null {
   );
 }
 
-function resolveElementId(id: string, ctx?: AnchorContext): Rect[] | null {
+function resolveElementId(id: string, ctx?: AnchorContext): TargetResolution | null {
   const el = findById(id, ctx);
   if (!el) return null;
   const rects = elementRects(el);
-  return rects.length ? rects : null;
+  return rects.length ? { rects, element: el, range: null } : null;
 }
 
-function resolveTextMatch(needle: string): Rect[] | null {
-  const nodes = textNodes(document.body);
-  if (nodes.length === 0) return null;
-  const loc = locateText(nodes, normalizeText(needle));
-  if (!loc) return null;
+function resolveTextMatch(needle: string): TargetResolution | null {
+  const index = getTextIndex();
+  if (index.nodes.length === 0) return null;
+  const match = findText(index.joined, normalizeText(needle));
+  if (!match) return null;
+  const span = spanFromMatch(index, match.start, match.end, match.score);
+  if (!span) return null;
   const range = document.createRange();
-  range.setStart(loc.startNode, loc.startOffset);
-  range.setEnd(loc.endNode, loc.endOffset);
+  range.setStart(span.startNode, span.startOffset);
+  range.setEnd(span.endNode, span.endOffset);
   const rects = rangeToRects(range);
+  const el = span.startNode.parentElement;
   if (rects.length === 0) {
     const box = range.getBoundingClientRect();
     if (box.width >= 1 && box.height >= 1) {
-      return [{ x: box.left, y: box.top, w: box.width, h: box.height }];
+      return { rects: [{ x: box.left, y: box.top, w: box.width, h: box.height }], element: el, range };
     }
     return null;
   }
-  return rects;
+  return { rects, element: el, range };
 }
 
 function resolveRegion(
   region: { of: string; box: [number, number, number, number] },
   ctx?: AnchorContext
-): Rect[] | null {
+): TargetResolution | null {
   const parent = findById(region.of, ctx);
   if (!parent) return null;
   const box = parent.getBoundingClientRect();
   if (box.width < 1 || box.height < 1) return null;
-  return [
-    regionToPx(region.box, { x: box.left, y: box.top, w: box.width, h: box.height })
-  ];
+  return {
+    rects: [regionToPx(region.box, { x: box.left, y: box.top, w: box.width, h: box.height })],
+    element: parent,
+    range: null
+  };
 }
 
 function resolveGrid(
   target: { grid: string; of?: string },
   ctx?: AnchorContext
-): Rect[] | null {
+): TargetResolution | null {
   let span: Rect | null = null;
+  let el: Element | null = null;
   if (target.of) {
-    const el = findById(target.of, ctx);
+    el = findById(target.of, ctx);
     if (el) {
       const b = el.getBoundingClientRect();
       if (b.width >= 1 && b.height >= 1) {
@@ -242,10 +340,12 @@ function resolveGrid(
       }
     }
   }
-  return [gridToPx(target.grid, span, ctx?.viewport || { w: window.innerWidth, h: window.innerHeight })];
+  const vp = ctx?.viewport || { w: window.innerWidth, h: window.innerHeight };
+  return { rects: [gridToPx(target.grid, span, vp)], element: el, range: null };
 }
 
 /** Convenience: resolve and immediately collapse to a single union rect. */
 export function resolveUnion(target: Target, ctx?: AnchorContext): Rect | null {
-  return unionRects(resolveAnchor(target, ctx) || []);
+  const r = resolveTarget(target, ctx);
+  return r ? unionRects(r.rects) : null;
 }
