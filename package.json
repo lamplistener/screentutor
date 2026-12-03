@@ -1,0 +1,26 @@
+{
+  "name": "screentutor",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && cd extension && vite build",
+    "test": "vitest run",
+    "server": "node --experimental-strip-types server/src/index.ts"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^2.0.0-beta.28",
+    "@types/chrome": "^0.3.9",
+    "typescript": "^5.6.0",
+    "vite": "^5.4.0",
+    "vitest": "^2.1.0"
+  },
+  "dependencies": {
+    "roughjs": "^4.6.6",
+    "zod": "^3.23.8"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true
+  }
+}
