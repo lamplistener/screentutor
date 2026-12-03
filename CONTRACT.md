@@ -30,33 +30,26 @@ the tech lead — file an issue, do not edit it yourself.
 7. No secrets, no hardcoded model names (env vars + .env.example, section 16.4).
 
 
-## Renderer DOM contract (test selectors depend on this — keep in sync)
+## Renderer → DOM shape table (E2E selector contract — @chalk, Phase 5)
 
-Every drawn annotation lands in the SVG layer as a group marked with
-`data-st="ink"` (infrastructure like the halo filter uses `defs`, never
-`data-st`). Test selectors MUST assert on `g[data-st="ink"]` (or children
-within it), not on specific geometry tags — the roughjs renderers emit
-`path` elements for shapes that were plain `ellipse`/`circle` in the
-Phase-0 skeleton.
+Every ink annotation lives in the Shadow DOM of `#screentutor-root`, appended to the fixed
+`<svg>` layer as `<g data-st="ink">`. roughjs emits `<path>` elements (with `d`) — there is
+NO `<ellipse>`, `<circle>` or `<polyline>` in the output, despite the action names. Test
+selectors must match THIS table, not the Phase-0 skeleton's shapes:
 
-| Renderer | Emitted DOM |
-|---|---|
-| circle | `g[data-st="ink"]` wrapping roughjs `path` strokes |
-| highlight | `g[data-st="ink"]` with one `rect` per text line |
-| arrow | `g[data-st="ink"]` with bow `path` + 2 head `path`s |
-| badge | `g[data-st="ink"]` with a rounded rect + `text` |
-| label | `g[data-st="ink"]` with Caveat `text` + connector `path` |
-| path | `g[data-st="ink"]` with the smoothed `path` |
-| diagram | DOM card `.st-diagram-card` in the UI layer (sanitized SVG inside) |
-| visual (array) | DOM card `.st-visual-card` in the UI layer (replaced in place per step) |
-| clear | removes all `g[data-st="ink"]` groups + visual cards |
+| Action | Emitted DOM (inside the shadow svg layer) | Stable selector |
+|---|---|---|
+| circle | `<g data-st="ink"><path d="…"/>…</g>` (roughjs ellipse → 1-2 paths) | `g[data-st="ink"] > path` |
+| highlight | `<g data-st="ink"><rect/>…</g>` — one plain `<rect>` PER TEXT LINE | `g[data-st="ink"] > rect` |
+| arrow | `<g><g><path/>…</g><g><path/><path/></g></g>` — roughjs curve + two head strokes | `g g > path` |
+| badge | `<g><rect rx="6"/><text>n</text></g>` — plain rect + number | `g > text` |
+| label | `<g><text/><path/></g>` — Caveat text + optional connector curve | `g > text` |
+| path | `<g><path d="…"/></g>` — roughjs smoothed curve | `g[data-st="ink"] > path` |
+| diagram | `<div class="st-diagram-card">…<svg>…</svg>…</div>` in the UI layer (NOT the svg layer) | `.st-diagram-card` |
+| clear | removes every `g[data-st="ink"]` node and `.st-diagram-card` | (assert absence) |
 
-Emitting DOM outside this table (new tag schemes, unmarked groups) breaks
-@breaker's selectors — coordinate before changing.
-
-## Current state (updated by tech lead after each sweep)
-
-- Phase 0 SCAFFOLDED: manifest (activeTab/scripting/storage + hotkey Alt+Shift+A), content script
-  mounting Shadow DOM (`#screentutor-root`), draggable orb with states, caption pill, player skeleton
-  running a 3-step fixture lesson (highlight/circle/badge/label via textMatch), background router,
-  popup with text ask. `npm run build` green. Not yet verified loaded in Chrome.
+Also in the svg layer: `<defs><filter id="st-halo">` (white halo, always first) — ignore it in
+ink counts. Opacity tiers: previous steps fade to `0.35` (options `fadeOpacity`); redraws replace
+nodes in place ATOMICALLY (a failed redraw keeps the old node — never assert on a node surviving
+a frame where its target is fully clipped). Caption pill: `.st-caption` (hidden when no narration).
+Orb: `.st-orb` with `data-state` = idle/thinking/speaking.
