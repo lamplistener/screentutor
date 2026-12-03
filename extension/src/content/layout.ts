@@ -164,6 +164,23 @@ export function placeLabel(
   return null;
 }
 
+/** Intersect each rect with the viewport (0,0,w,h) and drop the ones that are
+ * entirely outside — guarantees nothing renders off-screen even for targets
+ * that are only PARTIALLY visible (section 8.6 acceptance). Pure. */
+export function clipRectsToViewport(rects: Rect[], viewport: Viewport): Rect[] {
+  const out: Rect[] = [];
+  for (const r of rects) {
+    const x1 = Math.max(0, r.x);
+    const y1 = Math.max(0, r.y);
+    const x2 = Math.min(viewport.w, r.x + r.w);
+    const y2 = Math.min(viewport.h, r.y + r.h);
+    if (x2 - x1 >= 2 && y2 - y1 >= 2) {
+      out.push({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 });
+    }
+  }
+  return out;
+}
+
 /** Diagram card placement (section 8.6): default bottom-right; try the other
  * corners when it would cover the current annotation target; then clamp. */
 export function placeDiagramCard(

@@ -20,6 +20,12 @@ export interface PageMap {
   items: PageMapItem[];
   /** Live element for an id, or null when disconnected/gone. */
   lookup(id: string): Element | null;
+  /** The text this id was built from (the "remembered text" for
+   * re-resolve-after-replacement, section 8.5). */
+  textOf(id: string): string | null;
+  /** A LIVE item id whose text equals `text` (normalized), excluding
+   * `excludeId` — used to re-anchor when an element gets replaced. */
+  findByText(text: string, excludeId?: string): string | null;
 }
 
 const MAX_ITEMS = 150;
@@ -174,6 +180,7 @@ export function buildPageMap(): PageMap {
   candidates.sort((a, b) => b.score - a.score);
 
   const lookup = new Map<string, WeakRef<Element>>();
+  const textById = new Map<string, string>();
   const items: PageMapItem[] = candidates.slice(0, MAX_ITEMS).map((c, i) => {
     const id = 'e' + i;
     try {
@@ -181,6 +188,7 @@ export function buildPageMap(): PageMap {
     } catch {
       /* environments without WeakRef — ids just won't re-resolve */
     }
+    if (c.text) textById.set(id, c.text);
     return {
       id,
       tag: c.el.tagName.toLowerCase(),
@@ -190,16 +198,38 @@ export function buildPageMap(): PageMap {
     };
   });
 
+  const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, ' ').trim();
+  const isLive = (id: string): boolean => {
+    try {
+      const el = lookup.get(id)?.deref() || null;
+      return !!el && el.isConnected;
+    } catch {
+      return false;
+    }
+  };
+
   return {
     items,
     lookup(id: string): Element | null {
       try {
-        const ref = lookup.get(id);
-        const el = ref?.deref() || null;
+        const el = lookup.get(id)?.deref() || null;
         return el && el.isConnected ? el : null;
       } catch {
         return null;
       }
+    },
+    textOf(id: string): string | null {
+      return textById.get(id) || null;
+    },
+    findByText(text: string, excludeId?: string): string | null {
+      const needle = norm(text);
+      if (!needle) return null;
+      for (const item of items) {
+        if (item.id === excludeId) continue;
+        if (!item.text || norm(item.text) !== needle) continue;
+        if (isLive(item.id)) return item.id;
+      }
+      return null;
     }
   };
 }

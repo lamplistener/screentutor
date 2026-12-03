@@ -11,7 +11,7 @@ import { Step, type Action, type Step as StepType, type Target } from '../../sha
 import { invalidateAnchorIndex, resolveTarget, type AnchorContext, type TargetResolution } from '../anchor';
 import type { PageMap } from '../pagemap/build';
 import type { Rect } from '../layout';
-import { rectCenter, rectsEqual, unionRects, placeDiagramCard } from '../layout';
+import { rectCenter, rectsEqual, unionRects, placeDiagramCard, clipRectsToViewport } from '../layout';
 import { drawArrow } from '../overlay/renderers/arrow';
 import { drawBadge } from '../overlay/renderers/badge';
 import { drawCircle } from '../overlay/renderers/circle';
@@ -392,37 +392,40 @@ export class Player {
     let node: Element | null = null;
     let target: Target | null = null;
     let toTarget: Target | null = null;
+    // NOTHING renders off-screen (section 8.6 acceptance): partially visible
+    // targets are clipped to the viewport, fully outside ones drop out
+    const drawRects = rects ? clipRectsToViewport(rects, ctx.viewport) : null;
     try {
       switch (action.type) {
         case 'circle':
           target = action.anchor ?? null;
-          node = drawCircle(ctx, rects);
+          node = drawCircle(ctx, drawRects);
           break;
         case 'highlight':
           target = action.anchor ?? null;
-          node = drawHighlight(ctx, rects);
+          node = drawHighlight(ctx, drawRects);
           break;
         case 'badge':
           target = action.anchor ?? null;
-          node = drawBadge(ctx, rects, action.n);
+          node = drawBadge(ctx, drawRects, action.n);
           break;
         case 'label': {
           target = action.anchor ?? null;
           // labels avoid overlapping what this step already drew
           const occupied = this.currentStepRects();
-          node = drawLabel(ctx, rects, action.text, occupied);
+          node = drawLabel(ctx, drawRects, action.text, occupied);
           break;
         }
         case 'arrow': {
           target = action.from;
           toTarget = action.to;
           const toRects = this.safeTarget(action.to)?.rects || null;
-          node = drawArrow(ctx, rects, toRects, this.groups.length % 2 === 1);
+          node = drawArrow(ctx, drawRects, toRects ? clipRectsToViewport(toRects, ctx.viewport) : null, this.groups.length % 2 === 1);
           break;
         }
         case 'path':
           target = { target: action.of };
-          node = drawPath(ctx, rects, action.points);
+          node = drawPath(ctx, drawRects, action.points);
           break;
         case 'diagram': {
           const avoid = this.firstTargetRect(prepared);
@@ -446,7 +449,7 @@ export class Player {
     }
     if (node) {
       this.track(node);
-      this.register(node, action, target, toTarget, rects);
+      this.register(node, action, target, toTarget, drawRects);
     }
   }
 
@@ -513,9 +516,14 @@ export class Player {
         continue;
       }
       if (!reg.target) continue;
-      const rects = this.safeTarget(reg.target)?.rects || null;
+      const rawRects = this.safeTarget(reg.target)?.rects || null;
+      // clip before compare AND redraw — partially visible targets track their
+      // visible portion; fully off-screen ones become empty -> recover/fade
+      const rects = rawRects ? clipRectsToViewport(rawRects, { w: window.innerWidth, h: window.innerHeight }) : null;
       if (!rects || rects.length === 0) {
-        // anchor gone (virtualized lists etc.) -> fade out gracefully
+        // anchor gone or scrolled away — re-resolve by REMEMBERED TEXT before
+        // giving up (section 8.5 virtualized-lists rule)
+        if (this.recoverRegistration(reg)) continue;
         this.fadeOutRegistration(reg);
         this.registrations.splice(i, 1);
         continue;
@@ -531,39 +539,68 @@ export class Player {
     }
   }
 
+  /** section 8.5: when an anchor element is REPLACED (virtualized list, react
+   * re-render), re-resolve by remembered text before fading out:
+   * 1. a live PageMap item with the same text -> rewrite the target to it
+   * 2. else a textMatch resolve over the remembered text
+   * Returns true when the registration was re-anchored. */
+  private recoverRegistration(reg: Registration): boolean {
+    if (!this.pageMap || !reg.target || !('target' in reg.target)) return false;
+    const remembered = this.pageMap.textOf(reg.target.target);
+    if (!remembered) return false;
+    // 1. replaced element with identical content: another live item, same text
+    const newId = this.pageMap.findByText(remembered, reg.target.target);
+    if (newId) {
+      reg.target = { target: newId };
+      devLog('anchor re-anchored to replacement item', reg.target.target);
+      return true;
+    }
+    // 2. fall back to a textMatch over the remembered text
+    const fallback: Target = { textMatch: remembered.slice(0, 160) };
+    const r = this.safeTarget(fallback);
+    if (r && r.rects.length) {
+      reg.target = fallback;
+      devLog('anchor re-resolved via remembered text');
+      return true;
+    }
+    return false;
+  }
+
   private redraw(reg: Registration, rects: Rect[]): void {
-    const opacity = (reg.node as SVGElement | HTMLElement).style.opacity;
-    const parent = reg.node.parentNode;
-    reg.node.remove();
     const ctx: RenderCtx = {
       svg: this.deps.svgLayer,
       ui: this.deps.uiLayer,
       viewport: { w: window.innerWidth, h: window.innerHeight }
     };
+    const drawRects = clipRectsToViewport(rects, ctx.viewport);
+    if (drawRects.length === 0) return; // fully off-screen — keep what's there
+    const opacity = (reg.node as SVGElement | HTMLElement).style.opacity;
+    const parent = reg.node.parentNode;
+    reg.node.remove();
     let node: Element | null = null;
     try {
       switch (reg.action.type) {
         case 'circle':
-          node = drawCircle(ctx, rects);
+          node = drawCircle(ctx, drawRects);
           break;
         case 'highlight':
-          node = drawHighlight(ctx, rects);
+          node = drawHighlight(ctx, drawRects);
           break;
         case 'badge':
-          node = drawBadge(ctx, rects, reg.action.n);
+          node = drawBadge(ctx, drawRects, reg.action.n);
           break;
         case 'label': {
           const occupied = this.currentStepRects().filter((r) => !rects.some((n) => n === r));
-          node = drawLabel(ctx, rects, reg.action.text, occupied);
+          node = drawLabel(ctx, drawRects, reg.action.text, occupied);
           break;
         }
         case 'arrow': {
           const toRects = reg.toTarget ? this.safeTarget(reg.toTarget)?.rects || null : null;
-          node = drawArrow(ctx, rects, toRects, false);
+          node = drawArrow(ctx, drawRects, toRects ? clipRectsToViewport(toRects, ctx.viewport) : null, false);
           break;
         }
         case 'path':
-          node = drawPath(ctx, rects, reg.action.points);
+          node = drawPath(ctx, drawRects, reg.action.points);
           break;
         default:
           return;
