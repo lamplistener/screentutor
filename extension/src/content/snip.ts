@@ -16,7 +16,10 @@ export function startSnip(
   const veil = document.createElement('div');
   veil.style.cssText = [
     'position:fixed', 'inset:0', 'z-index:2147483646',
-    'background:rgba(5,8,20,0.35)', 'cursor:crosshair'
+    'background:rgba(5,8,20,0.35)', 'cursor:crosshair',
+    // the overlay UI layer is pointer-events:none (page stays clickable) —
+    // the veil MUST re-enable events or drags never reach it
+    'pointer-events:auto'
   ].join(';');
   const hint = document.createElement('div');
   hint.textContent = 'Drag a box around what you want to ask about — Esc cancels';
@@ -25,7 +28,7 @@ export function startSnip(
     'z-index:2147483647', 'padding:8px 14px', 'border-radius:10px',
     'background:rgba(13,18,38,0.94)', 'color:#e8ecff',
     'font:600 13px/1.3 -apple-system, Segoe UI, Roboto, sans-serif',
-    'box-shadow:0 2px 10px rgba(0,0,0,0.4)'
+    'box-shadow:0 2px 10px rgba(0,0,0,0.4)', 'pointer-events:none'
   ].join(';');
   const box = document.createElement('div');
   box.style.cssText = [
