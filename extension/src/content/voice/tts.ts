@@ -84,11 +84,30 @@ class CloudTtsProvider implements TtsProvider {
         }
       },
       onBoundary(cb) {
-        // no word boundaries on HTMLAudioElement — estimate from the clock
+        // no word boundaries on HTMLAudioElement — estimate from the clock,
+        // WEIGHTED by word length (uniform timing lagged and skipped: long
+        // words take longer to say than short ones). Each word fires exactly
+        // one boundary when its time window starts — stable, no jumps.
+        const words = text.split(/\s+/).filter(Boolean);
+        const weights = words.map((w) => w.length + 1.5);
+        const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+        const cum: number[] = [];
+        let acc = 0;
+        for (const w of weights) { acc += w; cum.push(acc); }
+        let lastSpoken = -1;
         audio.addEventListener('timeupdate', () => {
           const d = audio.duration;
-          if (d > 0) {
-            cb(Math.min(total - 1, Math.floor((audio.currentTime / d) * total)));
+          if (!(d > 0)) return;
+          // the audio's fractional position -> the word whose cumulative
+          // weight window contains it (weighted, not uniform)
+          const f = (audio.currentTime / d) * totalWeight;
+          let idx = words.length - 1;
+          for (let i = 0; i < words.length; i++) {
+            if (f < cum[i]) { idx = i; break; }
+          }
+          if (idx > lastSpoken) {
+            lastSpoken = idx;
+            cb(idx);
           }
         });
       },
