@@ -108,6 +108,10 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
   lessonTabId = tabId;
   phase = 'preparing';
   lastError = undefined;
+  // visible progress from the first second: the tab shows the thinking state
+  // while the context pull + capture + the model's first plan all run
+  lessonRunId++;
+  postTab(tabId, { type: 'LESSON_START', runId: lessonRunId });
 
   if (await isFixtureMode()) {
     runFixtureLesson(tabId, msg.question);
@@ -214,9 +218,8 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
     }
 
     // 4. Stream from the proxy; forward validated steps to the tab.
-    // A new question aborts the old stream AND bumps the run id: any late
-    // line from the aborted stream is dropped by the runId guard below.
-    lessonRunId++;
+    // The run id was bumped at LESSON_START (the tab already adopted it);
+    // a new question aborts the old stream AND bumps it again.
     const streamRun = lessonRunId;
     phase = 'streaming';
     const [proxyUrl, installId] = await Promise.all([getBackendUrl(), getInstallId()]);

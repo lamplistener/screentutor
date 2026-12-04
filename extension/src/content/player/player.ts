@@ -30,6 +30,7 @@ export interface PlayerDeps {
   uiLayer: HTMLElement;
   orb: {
     glideTo(x: number, y: number): void;
+    goHome(): void;
     setState(s: 'idle' | 'thinking' | 'speaking'): void;
   };
   caption: { show(w: string): void; highlight(charIndex: number): void; hide(): void };
@@ -219,6 +220,9 @@ export class Player {
         // step 1's playback.
         this.setState('playing');
         this.deps.orb.setState('thinking');
+        // visible progress: how many steps played while the next batch
+        // generates (the model can take 60-200s — silence reads as dead)
+        this.deps.caption.show(`Step ${this.idx} done — thinking about the next part…`);
         // wait for the next streamed step — but NOT forever: the upstream
         // generation can hang (60-200s-class latencies), and a lesson that
         // drew its steps must not freeze the orb in `thinking` for minutes.
@@ -909,12 +913,22 @@ export class Player {
     for (const g of this.groups) for (const node of g.nodes) nodes.push(node);
     for (const reg of this.registrations) if (reg.node && !nodes.includes(reg.node)) nodes.push(reg.node);
     if (this.visualCard) nodes.push(this.visualCard);
+    // the orb goes home with the cleanup, ready for the next ask
+    this.deps.orb.goHome();
     if (!nodes.length) return;
     for (const node of nodes) {
       (node as SVGElement | HTMLElement).style.transition = 'opacity 900ms ease';
       (node as SVGElement | HTMLElement).style.opacity = '0';
     }
     window.setTimeout(() => this.clearDrawings(), 950);
+  }
+
+  /** The ask was sent: visible progress from the very first second (the
+   * model's time-to-first-plan can be tens of seconds — silence reads as
+   * dead). LESSON_START carries it from the SW for both ask paths. */
+  announceWaiting(): void {
+    this.deps.caption.show('Thinking about your question…');
+    this.deps.orb.setState('thinking');
   }
 
   /** The teaching-plan line arrived: show what the lesson will cover while

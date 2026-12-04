@@ -65,6 +65,15 @@ export class Orb {
     this.el.style.top = Math.round(cy) + 'px';
   }
 
+  /** The resting corner the orb mounted at — glide back here when the
+   * lesson ends (user: it should go home and clear everything). */
+  goHome() {
+    this.el.style.left = Math.round(Orb.HOME_X) + 'px';
+    this.el.style.top = Math.round(Orb.HOME_Y) + 'px';
+  }
+  static readonly HOME_X = 32;
+  static readonly HOME_Y = 32;
+
   private trail(x1: number, y1: number, x2: number, y2: number): void {
     const dist = Math.hypot(x2 - x1, y2 - y1);
     const dots = Math.min(8, Math.max(2, Math.round(dist / 90)));

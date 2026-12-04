@@ -134,6 +134,7 @@ export function mount(): Overlay {
         player.stopAll();
       }
     }
+    if (m.type === 'LESSON_START') player.announceWaiting();
     if (m.type === 'LESSON_PLAN') player.announcePlan(String((m as { topic?: string }).topic || ''));
     if (m.type === 'LESSON_STEP') player.enqueue(m.step);
     if (m.type === 'LESSON_DONE') player.finish();
