@@ -144,6 +144,27 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
     //    capture so the pipeline can be exercised from automation without
     //    an activeTab gesture (tech-lead integration aid; production flow
     //    is unchanged).
+    // Region snip: crop the capture to the focus rect and scope EVERYTHING to
+    // it — the PageMap items intersect the rect and shift to crop-local
+    // coords, redact rects shift, grid targets shift; the capture pipeline
+    // then runs on the crop exactly as on a full page, so the burned grid
+    // cells and the model's grid arrows land on the cropped diagram.
+    const focus = msg.focusRect;
+    if (focus && context) {
+      const [fx, fy, fw, fh] = focus;
+      const intersects = (r: [number, number, number, number]) =>
+        r[0] < fx + fw && r[0] + r[2] > fx && r[1] < fy + fh && r[1] + r[3] > fy;
+      context = {
+        ...context,
+        pageMap: context.pageMap
+          .filter((p) => intersects(p.rect))
+          .map((p) => ({ ...p, rect: [p.rect[0] - fx, p.rect[1] - fy, p.rect[2], p.rect[3]] as [number, number, number, number] })),
+        viewport: [Math.round(fw), Math.round(fh)],
+        redactRects: context.redactRects
+          .filter((r) => intersects(r))
+          .map((r) => [r[0] - fx, r[1] - fy, r[2], r[3]] as [number, number, number, number])
+      };
+    }
     const redactRects = (context?.redactRects ?? []).map(([x, y, w, h]) => ({ x, y, w, h }));
     // Grid burn targets: chart/image PageMap items (brief section 8.4) — the
     // model references them with {"grid":"D4","of":"<id>"}; capped to keep
@@ -162,12 +183,14 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
           devStored.devScreenshot,
           { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
           redactRects,
-          gridTargets
+          gridTargets,
+          focus
         )
       : await captureScreenshot(
           { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
           redactRects,
-          gridTargets
+          gridTargets,
+          focus
         );
 
     // 3. Validate the full wire payload before it leaves the extension.

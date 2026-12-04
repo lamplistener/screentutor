@@ -47,6 +47,10 @@ export type LessonContext = z.infer<typeof LessonContext>;
 export const AskMessage = z.object({
   type: z.literal('ASK'),
   question: z.string().min(1).max(500),
+  // Region snip (ChalkOverlay-style drag): crop the capture to this
+  // viewport-CSS-px rect and scope the lesson to it. The SW remaps the
+  // PageMap/redact/grid rects to the crop before the pipeline.
+  focusRect: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
   // Consolidated protocol shape (schema.ts Msg.ASK): the full LessonContext.
   // Validated here on receipt; the SW uses it directly when present.
   context: LessonContext.optional(),

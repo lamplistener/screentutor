@@ -182,14 +182,39 @@ async function processBitmap(
   return { base64, width, height };
 }
 
+/** Crop the raw bitmap to a viewport-CSS-px rect (the region-snip flow): the
+ * caller remaps redact/grid/pageMap rects BEFORE calling, so the pipeline
+ * (downscale -> redact -> burn) runs on the crop exactly as it would on the
+ * full page. Returns the cropped bitmap (caller closes it). */
+async function cropBitmap(
+  bitmap: ImageBitmap,
+  focusRect: [number, number, number, number],
+  viewportCss: { w: number; h: number }
+): Promise<ImageBitmap> {
+  const sx = viewportCss.w > 0 ? bitmap.width / viewportCss.w : 1;
+  const sy = viewportCss.h > 0 ? bitmap.height / viewportCss.h : 1;
+  const [rx, ry, rw, rh] = focusRect;
+  const x = Math.max(0, Math.min(bitmap.width - 1, Math.round(rx * sx)));
+  const y = Math.max(0, Math.min(bitmap.height - 1, Math.round(ry * sy)));
+  const w = Math.max(1, Math.min(bitmap.width - x, Math.round(rw * sx)));
+  const h = Math.max(1, Math.min(bitmap.height - y, Math.round(rh * sy)));
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('OffscreenCanvas 2d context unavailable in service worker.');
+  ctx.drawImage(bitmap, x, y, w, h, 0, 0, w, h);
+  return canvas.transferToImageBitmap();
+}
+
 /**
  * Captures the visible tab, masks redactRects, burns chart/image grids and
- * returns the downscaled JPEG as base64 (no data: prefix).
+ * returns the downscaled JPEG as base64 (no data: prefix). focusRect crops
+ * the raw capture to the region BEFORE the pipeline (region-snip asks).
  */
 export async function captureScreenshot(
   viewportCss: { w: number; h: number },
   redactRects: RedactRect[],
-  gridTargets: GridTarget[] = []
+  gridTargets: GridTarget[] = [],
+  focusRect?: [number, number, number, number]
 ): Promise<CapturedImage> {
   let dataUrl: string;
   try {
@@ -204,9 +229,18 @@ export async function captureScreenshot(
     throw new Error('Screenshot failed: ' + raw.slice(0, 200));
   }
 
-  const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+  let bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
   try {
-    return await processBitmap(bitmap, viewportCss, redactRects, gridTargets);
+    let effectiveViewport = viewportCss;
+    if (focusRect) {
+      const cropped = await cropBitmap(bitmap, focusRect, viewportCss);
+      bitmap.close();
+      bitmap = cropped;
+      // the remapped redact/grid rects are crop-local: the pipeline's CSS
+      // viewport is now the crop's size, not the full page's
+      effectiveViewport = { w: focusRect[2], h: focusRect[3] };
+    }
+    return await processBitmap(bitmap, effectiveViewport, redactRects, gridTargets);
   } finally {
     bitmap.close();
   }
@@ -221,14 +255,22 @@ export async function captureFromBase64(
   base64OrDataUrl: string,
   viewportCss: { w: number; h: number },
   redactRects: RedactRect[],
-  gridTargets: GridTarget[] = []
+  gridTargets: GridTarget[] = [],
+  focusRect?: [number, number, number, number]
 ): Promise<CapturedImage> {
   const raw = base64OrDataUrl.trimStart().startsWith('data:')
     ? base64OrDataUrl.slice(base64OrDataUrl.indexOf(',') + 1)
     : base64OrDataUrl;
-  const bitmap = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + raw)).blob());
+  let bitmap = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + raw)).blob());
   try {
-    return await processBitmap(bitmap, viewportCss, redactRects, gridTargets);
+    let effectiveViewport = viewportCss;
+    if (focusRect) {
+      const cropped = await cropBitmap(bitmap, focusRect, viewportCss);
+      bitmap.close();
+      bitmap = cropped;
+      effectiveViewport = { w: focusRect[2], h: focusRect[3] };
+    }
+    return await processBitmap(bitmap, effectiveViewport, redactRects, gridTargets);
   } finally {
     bitmap.close();
   }

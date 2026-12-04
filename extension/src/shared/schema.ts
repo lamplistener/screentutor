@@ -111,7 +111,10 @@ const LessonContext = z.object({
 export const Msg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('TOGGLE_ORB') }),
   z.object({ type: z.literal('ASK'), question: z.string().min(1).max(500),
-    context: LessonContext.optional() }), // SW pulls via REQUEST_LESSON_CONTEXT when absent
+    context: LessonContext.optional(),
+    // region snip: crop the capture to this viewport-CSS-px rect [x,y,w,h]
+    // and scope the lesson to it (the PageMap remaps to the crop)
+    focusRect: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional() }), // SW pulls via REQUEST_LESSON_CONTEXT when absent
   z.object({ type: z.literal('REQUEST_LESSON_CONTEXT') }),
   z.object({ type: z.literal('LESSON_CONTEXT'), context: LessonContext }),
   z.object({ type: z.literal('LESSON_STEP'), step: Step, runId: z.number().int().optional() }),

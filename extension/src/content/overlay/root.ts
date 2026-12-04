@@ -2,6 +2,7 @@
 // the draggable orb and the caption pill. Page CSS cannot reach inside.
 import { Orb } from './orb';
 import { Caption } from './caption';
+import { startSnip } from '../snip';
 import { Player } from '../player/player';
 import { buildPageMap, collectRedactRects, type PageMap } from '../pagemap/build';
 import { LessonContextMessage, type LessonContext } from '../../shared/messages';
@@ -87,7 +88,7 @@ export function mount(): Overlay {
   let currentPageMap: PageMap | null = null;
 
   // ask from the orb: attach the LessonContext so the SW skips the round-trip
-  orb.onAsk = (q) => {
+  orb.onAsk = (q, focusRect) => {
     const { context, pageMap } = buildLessonContext();
     currentPageMap = pageMap;
     player.setPageMap(pageMap);
@@ -98,8 +99,16 @@ export function mount(): Overlay {
       viewport: context.viewport,
       url: context.url,
       title: context.title,
-      redactRects: context.redactRects
+      redactRects: context.redactRects,
+      focusRect
     }).catch(() => {});
+  };
+
+  // double-click -> snip mode: drag a box, the ask scopes to that region
+  orb.onSnipRequest = () => {
+    startSnip(uiLayer, (result) => {
+      if (result) orb.onAsk('explain what is inside the selected area', result.rect);
+    });
   };
 
   const onKey = (e: KeyboardEvent) => {

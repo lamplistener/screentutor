@@ -2,7 +2,9 @@
 // animated states (idle / thinking / speaking). Clamped to the viewport.
 export class Orb {
   el: HTMLDivElement;
-  onAsk: (q: string) => void = () => {};
+  onAsk: (q: string, focusRect?: [number, number, number, number]) => void = () => {};
+  /** Double-click: enter region-snip mode instead of an instant ask. */
+  onSnipRequest: () => void = () => {};
   private ui: HTMLElement;
   static readonly reducedMotion =
     typeof window !== 'undefined' &&
@@ -48,8 +50,8 @@ export class Orb {
     const end = () => { drag = null; };
     this.el.addEventListener('pointerup', end);
     this.el.addEventListener('pointercancel', end);
-    // double-click: placeholder ask until voice/popup input lands
-    this.el.addEventListener('dblclick', () => this.onAsk('explain what is on my screen'));
+    // double-click: region-snip mode (drag a box around what to ask about)
+    this.el.addEventListener('dblclick', () => this.onSnipRequest());
   }
 
   glideTo(x: number, y: number) {
