@@ -62,7 +62,8 @@ const MUTATION_DEBOUNCE_MS = 100;
 const SETTLE_STABLE_MS = 100; // scroll position unchanged for this long
 const SETTLE_TIMEOUT_MS = 1500;
 const TTS_SAFETY_PAD_MS = 4000; // onEnd safety net over the estimated duration
-const LINGER_BEFORE_CLEAR_MS = 10_000; // ink lingers after the lesson, then fades + clears
+const LINGER_BEFORE_CLEAR_MS = 10_000;
+const INTER_STEP_TIMEOUT_MS = 45_000; // a streamed step must arrive within this, or the lesson ends gracefully // ink lingers after the lesson, then fades + clears
 
 export class Player {
   private queue: StepType[] = [];
@@ -199,10 +200,21 @@ export class Player {
         this.setState('playing');
         this.deps.orb.setState('thinking');
         if (this.streamDone) return;
-        await new Promise<void>((r) => { this.streamWaiter = r; });
-        // interrupt() flips stateValue during the await — the narrowed type
-        // can't see it (same control-flow quirk as the pre-synthesis check)
-        if ((this.stateValue as PlayerState) === 'interrupted' || this.streamDone) return;
+        // wait for the next streamed step — but NOT forever: the upstream
+        // generation can hang (60-200s-class latencies), and a lesson that
+        // drew its steps must not freeze the orb in `thinking` for minutes.
+        // On timeout, end the lesson gracefully with what played.
+        const woke = await Promise.race([
+          new Promise<'stream' | 'timeout'>((r) => { this.streamWaiter = () => r('stream'); }),
+          new Promise<'stream' | 'timeout'>((r) => setTimeout(() => r('timeout'), INTER_STEP_TIMEOUT_MS))
+        ]);
+        this.streamWaiter = null;
+        if ((this.stateValue as PlayerState) === 'interrupted') return;
+        if (woke === 'timeout') {
+          this.streamDone = true;
+          this.finish(); // end with what played; retireInk runs per the user's cleanup
+          return;
+        }
         continue;
       }
     }
