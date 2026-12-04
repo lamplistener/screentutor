@@ -928,6 +928,14 @@ export class Player {
     window.setTimeout(() => this.clearDrawings(), 950);
   }
 
+  /** The teaching-plan line arrived: show what the lesson will cover while
+   * the remaining steps generate (visible progress for the 45s window). */
+  announcePlan(topic: string): void {
+    if (!topic) return;
+    this.deps.caption.show('Teaching: ' + topic);
+    this.deps.orb.setState('thinking');
+  }
+
   fail(error: string): void {
     this.wakeSleeps();
     this.clearTimers();

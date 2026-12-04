@@ -113,7 +113,8 @@ export function mount(): Overlay {
   document.addEventListener('keydown', onKey, true);
 
   const onStep = (msg: unknown) => {
-    const m = msg as { type?: string; step?: unknown };
+    const m = msg as { type?: string; step?: unknown; topic?: string };
+    if (m.type === 'LESSON_PLAN') player.announcePlan(String((m as { topic?: string }).topic || ''));
     if (m.type === 'LESSON_STEP') player.enqueue(m.step);
     if (m.type === 'LESSON_DONE') player.finish();
     if (m.type === 'LESSON_ERROR') player.fail(String((m as { error?: string }).error || 'unknown error'));

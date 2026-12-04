@@ -8,9 +8,10 @@
 import { LessonRequest, LessonStreamLine, Step } from '../shared/schema';
 
 /** Brief section 13: 20s timeout for the first step, never a stuck state. */
-export const FIRST_STEP_TIMEOUT_MS = 20_000;
+export const FIRST_STEP_TIMEOUT_MS = 45_000; // the vision model's time-to-first-step exceeds 20s regularly (user-hit); aligned with the inter-step budget
 
 export interface LessonStreamHandlers {
+  onPlan(topic: string): void;
   onStep(step: Step): void;
   onDone(): void;
   onError(error: string): void;
@@ -25,7 +26,7 @@ export type LineVerdict =
   | { kind: 'done' }
   | { kind: 'error'; error: string }
   | { kind: 'skip' }
-  | { kind: 'plan' }; // prompt v2: the teaching-plan line — accepted, dropped
+  | { kind: 'plan'; topic: string }; // prompt v2: forwarded as the visible 'Teaching: …' signal
 
 /**
  * Pure line classifier — one NDJSON line in, a verdict out. DOM-free so it is
@@ -51,7 +52,11 @@ export function classifyLine(line: string): LineVerdict {
   if (!parsed.success) return { kind: 'skip' };
   if ('done' in parsed.data) return { kind: 'done' };
   // prompt v2: the teaching-plan line is accepted and dropped here
-  if ('plan' in parsed.data) return { kind: 'plan' };
+  if ('plan' in parsed.data) {
+    const plan = parsed.data as { plan?: { topic?: unknown } };
+    const topic = typeof plan.plan?.topic === 'string' ? plan.plan.topic.slice(0, 80) : '';
+    return { kind: 'plan', topic };
+  }
   return { kind: 'step', step: parsed.data as Step };
 }
 
@@ -104,6 +109,10 @@ export function streamLesson(opts: {
         return;
       case 'done':
         finish();
+        return;
+      case 'plan':
+        sawStep = false;
+        handlers.onPlan(verdict.topic);
         return;
       case 'step':
         sawStep = true;

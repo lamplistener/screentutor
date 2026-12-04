@@ -188,6 +188,7 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
       request: candidate.data,
       installId,
       handlers: {
+        onPlan: (topic) => postTab(tabId, { type: 'LESSON_PLAN', topic }),
         onStep: (step) => postTab(tabId, { type: 'LESSON_STEP', step }),
         onDone: () => finishLesson(tabId),
         onError: (error) => finishLesson(tabId, error)

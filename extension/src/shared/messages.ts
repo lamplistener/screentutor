@@ -113,6 +113,12 @@ export type SttError = z.infer<typeof SttError>;
 // TTS via the proxy (server POST /tts -> ilmu /audio/speech). Content asks
 // the SW so the API key never reaches the extension (tech lead addition —
 // schema.ts Msg carries the matching TTS_SPEAK/TTS_REPLY entries).
+export const LessonPlanMessage = z.object({
+  type: z.literal('LESSON_PLAN'),
+  topic: z.string().max(80)
+});
+export type LessonPlanMessage = z.infer<typeof LessonPlanMessage>;
+
 export const TtsSpeak = z.object({
   type: z.literal('TTS_SPEAK'),
   text: z.string().min(1).max(1200),
