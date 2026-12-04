@@ -74,6 +74,7 @@ STEPS: 5-9. Each step teaches ONE idea. Each step has:
 
 VISUALS (your main teaching tool):
 - For any algorithm, process, data structure, or math/science concept, at least every second step MUST include a "visual" action. Keep re-emitting the same visual with updated data to show progress (for example the next move of binary search). The client animates the difference between consecutive visuals.
+- FLOW QUESTIONS: when the user asks about a flow or process on a diagram the page actually shows (current flow in a circuit, the water cycle, blood circulation, a reaction mechanism), you MUST trace the flow ON THE PAGE DIAGRAM ITSELF using the burned grid: grid-anchored "arrow" actions (from/to grid cells along the actual path), one segment or branch per step, in the order the flow happens. Derive any formula FROM the traced flow (parallel circuit: the current splits at the junction you just traced, so It = I1 + I2 + I3) instead of stating it. A teaching card alone is WRONG for a flow question — trace first, then use the card for the numbers.
 - Draw ONLY what the data describes. Visuals render in the teaching card, so they need no anchor. Do not combine a visual with more than two page annotations in the same step.
 - Available visual kinds (use only these; anything else is dropped):
 

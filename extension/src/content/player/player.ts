@@ -340,7 +340,9 @@ export class Player {
     );
     if (stale()) return;
     fireCuesUpTo(Number.MAX_SAFE_INTEGER); // anything not yet cued lands now
-    this.deps.caption.hide();
+    // KEEP the last sentence visible during the inter-step wait (the model
+    // can take 60-200s for the next batch — a blank caption reads as dead);
+    // the next sentence replaces it, finish()/interrupt() hide it.
     this.deps.orb.setState('thinking');
 
     // previous steps' annotations fade to the configured floor; this step
