@@ -62,6 +62,7 @@ const MUTATION_DEBOUNCE_MS = 100;
 const SETTLE_STABLE_MS = 100; // scroll position unchanged for this long
 const SETTLE_TIMEOUT_MS = 1500;
 const TTS_SAFETY_PAD_MS = 4000; // onEnd safety net over the estimated duration
+const LINGER_BEFORE_CLEAR_MS = 10_000; // ink lingers after the lesson, then fades + clears
 
 export class Player {
   private queue: StepType[] = [];
@@ -875,12 +876,31 @@ export class Player {
     this.deps.caption.hide();
     this.deps.orb.setState('idle');
     this.running = false;
+    // the session is over: the ink lingers briefly so the user can review
+    // the final state, then fades out and clears (user: the highlights and
+    // drawings used to stay on the page forever after the lesson)
+    this.timers.push(window.setTimeout(() => this.retireInk(), LINGER_BEFORE_CLEAR_MS));
+  }
+
+  /** Fade all lesson ink out, then remove it — the post-lesson cleanup. */
+  private retireInk(): void {
+    const nodes: Element[] = [];
+    for (const g of this.groups) for (const node of g.nodes) nodes.push(node);
+    for (const reg of this.registrations) if (reg.node && !nodes.includes(reg.node)) nodes.push(reg.node);
+    if (this.visualCard) nodes.push(this.visualCard);
+    if (!nodes.length) return;
+    for (const node of nodes) {
+      (node as SVGElement | HTMLElement).style.transition = 'opacity 900ms ease';
+      (node as SVGElement | HTMLElement).style.opacity = '0';
+    }
+    window.setTimeout(() => this.clearDrawings(), 950);
   }
 
   fail(error: string): void {
     this.wakeSleeps();
     this.clearTimers();
     this.setState('interrupted');
+    this.timers.push(window.setTimeout(() => this.retireInk(), LINGER_BEFORE_CLEAR_MS));
     this.deps.caption.show('Sorry — ' + error.slice(0, 60));
     this.timers.push(window.setTimeout(() => this.deps.caption.hide(), 4000));
     this.deps.orb.setState('idle');
