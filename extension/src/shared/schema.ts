@@ -46,6 +46,9 @@ export const Action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('circle'), ...AnchorFields }),
   z.object({ type: z.literal('highlight'), ...AnchorFields }),
   z.object({ type: z.literal('arrow'), from: Target, to: Target, cue: CueField }),
+  // the flowing dot: a glowing dot travels from -> to, looping while the
+  // step plays — the literal "current flows" visualization
+  z.object({ type: z.literal('flow'), from: Target, to: Target, cue: CueField }),
   z.object({ type: z.literal('badge'), n: z.number().int().min(1).max(9), ...AnchorFields }),
   z.object({ type: z.literal('label'), text: z.string().max(40), ...AnchorFields }),
   z.object({ type: z.literal('path'), of: z.string().min(1), cue: CueField,

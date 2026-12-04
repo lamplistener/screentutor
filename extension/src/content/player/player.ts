@@ -15,6 +15,7 @@ import { drawArrow } from '../overlay/renderers/arrow';
 import { drawBadge } from '../overlay/renderers/badge';
 import { drawCircle } from '../overlay/renderers/circle';
 import { drawDiagram } from '../overlay/renderers/diagram';
+import { drawFlow } from '../overlay/renderers/flow';
 import { drawArrayVisual } from '../overlay/renderers/visual';
 import { drawHighlight } from '../overlay/renderers/highlight';
 import { drawLabel } from '../overlay/renderers/label';
@@ -457,6 +458,7 @@ export class Player {
   private resolveAction(action: Action): TargetResolution | null {
     switch (action.type) {
       case 'arrow':
+      case 'flow':
         return this.safeTarget(action.from); // `to` resolved at draw time
       case 'path':
         return this.safeTarget({ target: action.of });
@@ -537,6 +539,14 @@ export class Player {
           toTarget = action.to;
           const toRects = this.safeTarget(action.to)?.rects || null;
           node = drawArrow(ctx, drawRects, toRects ? clipRectsToViewport(toRects, ctx.viewport) : null, this.groups.length % 2 === 1);
+          break;
+        }
+        case 'flow': {
+          // the glowing dot travels from -> to, looping while the step plays
+          target = action.from;
+          toTarget = action.to;
+          const toRects = this.safeTarget(action.to)?.rects || null;
+          node = drawFlow(ctx, drawRects, toRects ? clipRectsToViewport(toRects, ctx.viewport) : null);
           break;
         }
         case 'path':
