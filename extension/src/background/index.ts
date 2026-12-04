@@ -316,6 +316,14 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       handleAsk(msg.data, sender.tab?.id).catch(() => {});
       return false; // steps stream via LESSON_STEP messages
     }
+    case 'KEEPALIVE': {
+      // the content pings every 20s during a lesson: each message resets the
+      // SW's 30s idle timer, so the stream survives the model's 60-200s
+      // silent generation windows (the SW was dying mid-stream — the lesson
+      // showed the plan then nothing)
+      sendResponse({ ok: true });
+      return false;
+    }
     case 'INTERRUPT': {
       if (InterruptMessage.safeParse(raw).success) interruptLesson();
       return false;

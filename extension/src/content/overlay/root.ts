@@ -123,6 +123,18 @@ export function mount(): Overlay {
 
   // the SW's lesson run id seen so far (drops stale, adopts newer)
   let swRun = -1;
+  // the keepalive pinger: resets the SW's 30s idle timer while a lesson is
+  // active, so the stream survives the model's silent generation windows
+  let keepalive: number | null = null;
+  const startKeepalive = () => {
+    stopKeepalive();
+    keepalive = window.setInterval(() => {
+      void chrome.runtime.sendMessage({ type: 'KEEPALIVE' }).catch(() => {});
+    }, 20_000);
+  };
+  const stopKeepalive = () => {
+    if (keepalive !== null) { clearInterval(keepalive); keepalive = null; }
+  };
   const onStep = (msg: unknown) => {
     const m = msg as { type?: string; step?: unknown; topic?: string; error?: string; runId?: number };
     // ONE run id: the SW stamps every LESSON_* message with its lesson run.
@@ -134,11 +146,11 @@ export function mount(): Overlay {
         player.stopAll();
       }
     }
-    if (m.type === 'LESSON_START') player.announceWaiting();
+    if (m.type === 'LESSON_START') { startKeepalive(); player.announceWaiting(); }
     if (m.type === 'LESSON_PLAN') player.announcePlan(String((m as { topic?: string }).topic || ''));
     if (m.type === 'LESSON_STEP') player.enqueue(m.step);
-    if (m.type === 'LESSON_DONE') player.finish();
-    if (m.type === 'LESSON_ERROR') player.fail(String((m as { error?: string }).error || 'unknown error'));
+    if (m.type === 'LESSON_DONE') { stopKeepalive(); player.finish(); }
+    if (m.type === 'LESSON_ERROR') { stopKeepalive(); player.fail(String((m as { error?: string }).error || 'unknown error')); }
   };
   chrome.runtime.onMessage.addListener(onStep);
   // debug handle (CDP diagnostics): the live player's internals
