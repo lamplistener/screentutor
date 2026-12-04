@@ -191,6 +191,11 @@ export class Player {
       if (this.stateValue === 'interrupted') return;
       this.idx++;
       if (this.idx >= this.queue.length) {
+        // DONE ALREADY ARRIVED while the last step was playing? finish() ran
+        // during playback — do NOT clobber its 'done' state with 'playing'
+        // (that froze the orb in thinking forever: the observed stuck state
+        // was playing/running=false/streamDone=true). Check FIRST.
+        if (this.streamDone || (this.stateValue as PlayerState) === 'done') return;
         // the stream may add more — WAIT for it instead of returning. The
         // old return raced the burst delivery: steps enqueued while
         // stateValue was 'playing' never resumed the loop (running stayed
@@ -199,7 +204,6 @@ export class Player {
         // step 1's playback.
         this.setState('playing');
         this.deps.orb.setState('thinking');
-        if (this.streamDone) return;
         // wait for the next streamed step — but NOT forever: the upstream
         // generation can hang (60-200s-class latencies), and a lesson that
         // drew its steps must not freeze the orb in `thinking` for minutes.
@@ -218,6 +222,9 @@ export class Player {
         continue;
       }
     }
+    // the loop exits with a pending wait resolved by finish(): restore the
+    // done state (the wait branch may have set 'playing' before the check)
+    if (this.streamDone && (this.stateValue as PlayerState) !== 'interrupted') this.finish();
   }
 
   private async playStep(step: StepType): Promise<void> {

@@ -120,6 +120,8 @@ export function mount(): Overlay {
     if (m.type === 'LESSON_ERROR') player.fail(String((m as { error?: string }).error || 'unknown error'));
   };
   chrome.runtime.onMessage.addListener(onStep);
+  // debug handle (CDP diagnostics): the live player's internals
+  (window as unknown as { __stPlayer?: Player }).__stPlayer = player;
 
   // section 7: the SW pulls the LessonContext from this tab before capturing.
   // The response is synchronous (the PageMap walk is fast), and the PageMap is
