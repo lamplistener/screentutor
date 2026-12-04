@@ -112,8 +112,19 @@ export function mount(): Overlay {
   };
   document.addEventListener('keydown', onKey, true);
 
+  // the SW's lesson run id seen so far (drops stale, adopts newer)
+  let swRun = -1;
   const onStep = (msg: unknown) => {
-    const m = msg as { type?: string; step?: unknown; topic?: string };
+    const m = msg as { type?: string; step?: unknown; topic?: string; error?: string; runId?: number };
+    // ONE run id: the SW stamps every LESSON_* message with its lesson run.
+    // Stale runs drop; a NEWER run cancels everything from the old one first.
+    if (typeof m.runId === 'number') {
+      if (m.runId < swRun) return;
+      if (m.runId > swRun) {
+        swRun = m.runId;
+        player.stopAll();
+      }
+    }
     if (m.type === 'LESSON_PLAN') player.announcePlan(String((m as { topic?: string }).topic || ''));
     if (m.type === 'LESSON_STEP') player.enqueue(m.step);
     if (m.type === 'LESSON_DONE') player.finish();

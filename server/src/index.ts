@@ -6,6 +6,7 @@
 import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { LessonRequest, Step, LessonStreamLine } from '../../extension/src/shared/schema.ts';
 import { SYSTEM_PROMPT, NDJSON_FRAMING } from './prompt.ts';
+import { toSpeech } from './tospeech.ts';
 
 const PORT = Number(process.env.PORT || 8787);
 const BASE_URL = process.env.LLM_BASE_URL || 'https://api.ilmu.ai/v1';
@@ -119,6 +120,7 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
   // fatal; incremental brace-matched emission is the fix.
   let text = '';
   let rawText = '';
+  let lid = 0; // every forwarded NDJSON line carries a monotonic id
   const decoder = new TextDecoder();
   let buffer = '';
   const emitValidLines = async (chunk: string) => {
@@ -143,10 +145,26 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
       if (!candidate) continue;
       let obj: unknown;
       try { obj = JSON.parse(candidate); } catch { continue; } // skip bad
+      // legacy shape: the model may still emit narration-only steps — map
+      // narration -> spoken so the ONE-string client never sees narration
+      const legacy = obj as { narration?: unknown; spoken?: unknown };
+      if (typeof legacy.narration === 'string' && typeof legacy.spoken !== 'string') {
+        legacy.spoken = legacy.narration;
+      }
+      delete legacy.narration;
+      // normalize spoken + every action.cue for speech HERE (the client never
+      // rewrites text — one string end to end)
+      const shaped = obj as { spoken?: unknown; actions?: Array<Record<string, unknown>> };
+      if (typeof shaped.spoken === 'string') shaped.spoken = toSpeech(shaped.spoken.slice(0, 400));
+      if (Array.isArray(shaped.actions)) {
+        for (const a of shaped.actions) {
+          if (typeof a.cue === 'string') a.cue = toSpeech(a.cue.slice(0, 120));
+        }
+      }
       const v = LessonStreamLine.safeParse(obj);
       if (!v.success) continue;
       if ('done' in v.data) { doneSeen = true; return; }
-      writeLine(res, v.data);
+      writeLine(res, { lid: lid++, ...v.data });
       sent++;
     }
   };

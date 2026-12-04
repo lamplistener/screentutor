@@ -15,7 +15,13 @@ export const Target = z.union([
 ]);
 export type Target = z.infer<typeof Target>;
 
-const AnchorFields = { anchor: Target.optional() };
+/** Action.cue: a verbatim substring of the step's spoken text. The player
+ * fires the action when speech reaches the cue's char index; without word
+ * events it fires at the start of the sentence containing the cue.
+ * max 200: the proxy's pronunciation normalization may expand a <=120 input. */
+const CueField = z.string().max(200).optional();
+
+const AnchorFields = { anchor: Target.optional(), cue: CueField };
 
 // --- teaching-card visuals (prompt v2) — the client renders the diff
 // between consecutive visuals; indices clamp to values.length - 1 ---
@@ -39,20 +45,21 @@ export const VisualAction = z.object({
 export const Action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('circle'), ...AnchorFields }),
   z.object({ type: z.literal('highlight'), ...AnchorFields }),
-  z.object({ type: z.literal('arrow'), from: Target, to: Target }),
+  z.object({ type: z.literal('arrow'), from: Target, to: Target, cue: CueField }),
   z.object({ type: z.literal('badge'), n: z.number().int().min(1).max(9), ...AnchorFields }),
   z.object({ type: z.literal('label'), text: z.string().max(40), ...AnchorFields }),
-  z.object({ type: z.literal('path'), of: z.string().min(1),
+  z.object({ type: z.literal('path'), of: z.string().min(1), cue: CueField,
     points: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).min(2).max(40) }),
-  z.object({ type: z.literal('diagram'), svg: z.string().max(6000), caption: z.string().max(80).optional() }),
-  z.object({ type: z.literal('visual'), kind: z.literal('array'), data: ArrayVisual }),
-  z.object({ type: z.literal('clear') })
+  z.object({ type: z.literal('diagram'), svg: z.string().max(6000), caption: z.string().max(80).optional(), cue: CueField }),
+  z.object({ type: z.literal('visual'), kind: z.literal('array'), data: ArrayVisual, cue: CueField }),
+  z.object({ type: z.literal('clear'), cue: CueField })
 ]);
 export type Action = z.infer<typeof Action>;
 
 export const Step = z.object({
-  narration: z.string().min(1).max(280),
-  spoken: z.string().max(400).optional(), // what TTS reads; falls back to narration
+  // ONE string: the caption IS what the TTS reads (no separate narration).
+  // max 600: the proxy's pronunciation normalization may expand a <=400 input.
+  spoken: z.string().min(1).max(600),
   actions: z.array(Action).max(6).default([]),
   orbTarget: Target.optional()
 });
@@ -107,9 +114,9 @@ export const Msg = z.discriminatedUnion('type', [
     context: LessonContext.optional() }), // SW pulls via REQUEST_LESSON_CONTEXT when absent
   z.object({ type: z.literal('REQUEST_LESSON_CONTEXT') }),
   z.object({ type: z.literal('LESSON_CONTEXT'), context: LessonContext }),
-  z.object({ type: z.literal('LESSON_STEP'), step: Step }),
-  z.object({ type: z.literal('LESSON_DONE') }),
-  z.object({ type: z.literal('LESSON_ERROR'), error: z.string().max(300) }),
+  z.object({ type: z.literal('LESSON_STEP'), step: Step, runId: z.number().int().optional() }),
+  z.object({ type: z.literal('LESSON_DONE'), runId: z.number().int().optional() }),
+  z.object({ type: z.literal('LESSON_ERROR'), error: z.string().max(300), runId: z.number().int().optional() }),
   z.object({ type: z.literal('INTERRUPT') }),
   z.object({ type: z.literal('CAPTURE') }),
   z.object({ type: z.literal('CAPTURE_REPLY'), ok: z.boolean(),
@@ -122,7 +129,7 @@ export const Msg = z.discriminatedUnion('type', [
   z.object({ type: z.literal('GET_STATE') }),
   z.object({ type: z.literal('STATE'), state: z.enum(['idle', 'preparing', 'playing', 'done', 'interrupted']),
     detail: z.string().max(200).optional() }),
-  z.object({ type: z.literal('LESSON_PLAN'), topic: z.string().max(80) }),
+  z.object({ type: z.literal('LESSON_PLAN'), topic: z.string().max(80), runId: z.number().int().optional() }),
   z.object({ type: z.literal('TTS_SPEAK'), text: z.string().min(1).max(1200),
     stepIndex: z.number().int().min(0) }),
   z.object({ type: z.literal('TTS_REPLY'), ok: z.boolean(), stepIndex: z.number().int().min(0),

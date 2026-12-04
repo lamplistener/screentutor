@@ -2,7 +2,7 @@
   "_comment": "ScreenTutor Phase-1 acceptance fixture (brief section 12): plays every action type and every target anchor form (section 8.2) on the E2E fixture pages. Anchors reference ids that exist on tests/e2e/fixtures/article.html (e1 = page heading, e2 = inline SVG chart). The diagram SVG is deliberately sanitizer-clean (section 9 allow-list). Locked to shared/schema.ts by tests/unit/lesson-fixture.test.ts.",
   "steps": [
     {
-      "narration": "This page is about halogenation of alkenes, so watch the heading first.",
+      "spoken": "This page is about halogenation of alkenes, so watch the heading first.",
       "actions": [
         { "type": "circle", "anchor": { "target": "e1" } },
         { "type": "badge", "n": 1, "anchor": { "target": "e1" } }
@@ -10,14 +10,14 @@
       "orbTarget": { "target": "e1" }
     },
     {
-      "narration": "The key idea is where the rate is half its maximal value.",
+      "spoken": "The key idea is where the rate is half its maximal value.",
       "actions": [
         { "type": "highlight", "anchor": { "textMatch": "half its maximal rate" } }
       ],
       "orbTarget": { "textMatch": "half its maximal rate" }
     },
     {
-      "narration": "Bromine adds across the double bond of the alkene.",
+      "spoken": "Bromine adds across the double bond of the alkene.",
       "actions": [
         { "type": "arrow",
           "from": { "textMatch": "bromine" },
@@ -26,7 +26,7 @@
       "orbTarget": { "target": "e2" }
     },
     {
-      "narration": "On the chart, the curve flattens toward the top right.",
+      "spoken": "On the chart, the curve flattens toward the top right.",
       "actions": [
         { "type": "path", "of": "e2",
           "points": [[0.08, 0.8], [0.3, 0.55], [0.5, 0.4], [0.7, 0.32], [0.92, 0.3]] },
@@ -35,7 +35,7 @@
       "orbTarget": { "grid": "E5", "of": "e2" }
     },
     {
-      "narration": "And a small diagram of the enzyme active site concept.",
+      "spoken": "And a small diagram of the enzyme active site concept.",
       "actions": [
         { "type": "diagram",
           "svg": "<svg viewBox=\"0 0 320 220\" xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"10\" y=\"10\" width=\"300\" height=\"200\" rx=\"12\" fill=\"rgba(91,63,209,0.12)\" stroke=\"#5b3fd1\"/><ellipse cx=\"110\" cy=\"110\" rx=\"62\" ry=\"48\" fill=\"none\" stroke=\"#5b3fd1\" stroke-width=\"3\"/><path d=\"M110 62 L110 90\" stroke=\"#5b3fd1\" stroke-width=\"3\" fill=\"none\"/><circle cx=\"230\" cy=\"90\" r=\"14\" fill=\"rgba(120,90,255,0.25)\" stroke=\"#5b3fd1\"/><circle cx=\"260\" cy=\"120\" r=\"14\" fill=\"rgba(120,90,255,0.25)\" stroke=\"#5b3fd1\"/><text x=\"110\" y=\"185\" font-size=\"16\" fill=\"#5b3fd1\" text-anchor=\"middle\">active site</text><text x=\"245\" y=\"60\" font-size=\"14\" fill=\"#5b3fd1\" text-anchor=\"middle\">substrate</text></svg>",
@@ -44,7 +44,7 @@
       "orbTarget": { "target": "e1" }
     },
     {
-      "narration": "That covers the core idea, so let me clear the screen.",
+      "spoken": "That covers the core idea, so let me clear the screen.",
       "actions": [
         { "type": "clear" }
       ]

@@ -24,10 +24,10 @@ describe('fixture lesson-full.json', () => {
     expect(bad.map((x) => x.i)).toEqual([]);
   });
 
-  it('parsed steps keep their narration and actions', () => {
+  it('parsed steps keep their spoken text and actions', () => {
     for (const s of fixture.steps) {
       const r = Step.parse(s);
-      expect(r.narration.length).toBeGreaterThan(0);
+      expect(r.spoken.length).toBeGreaterThan(0);
       expect(Array.isArray(r.actions)).toBe(true);
     }
   });

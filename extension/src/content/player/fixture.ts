@@ -18,34 +18,34 @@ const ENZYME_DIAGRAM = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320
 export function fixtureLesson(): Step[] {
   return [
     {
-      narration: 'This page is about enzyme kinetics. Let me highlight the key phrase for you.',
+      spoken: 'This page is about enzyme kinetics. Let me highlight the key phrase for you.',
       actions: [
         { type: 'highlight', anchor: { textMatch: 'enzyme kinetics' } },
         { type: 'badge', n: 1, anchor: { textMatch: 'enzyme kinetics' } }
       ]
     },
     {
-      narration: 'The Michaelis-Menten model describes how the rate saturates.',
+      spoken: 'The Michaelis-Menten model describes how the rate saturates.',
       actions: [
         { type: 'circle', anchor: { textMatch: 'Michaelis-Menten' } },
         { type: 'label', text: 'Key concept', anchor: { textMatch: 'Michaelis-Menten' } }
       ]
     },
     {
-      narration: 'Watch this paragraph stay attached while the layout shifts.',
+      spoken: 'Watch this paragraph stay attached while the layout shifts.',
       actions: [
         { type: 'highlight', anchor: { textMatch: 'This is the anchor paragraph' } },
         { type: 'circle', anchor: { textMatch: 'This is the anchor paragraph' } }
       ]
     },
     {
-      narration: 'Substrates flow into the enzyme here, and products leave there.',
+      spoken: 'Substrates flow into the enzyme here, and products leave there.',
       actions: [
         { type: 'arrow', from: { textMatch: 'substrate binds' }, to: { textMatch: 'product releases' } }
       ]
     },
     {
-      narration: 'Now watch me trace the saturation curve on the chart.',
+      spoken: 'Now watch me trace the saturation curve on the chart.',
       actions: [
         {
           type: 'path',
@@ -56,7 +56,7 @@ export function fixtureLesson(): Step[] {
       orbTarget: { target: 'chart1' }
     },
     {
-      narration: 'And the plateau itself sits in the top right corner of that chart.',
+      spoken: 'And the plateau itself sits in the top right corner of that chart.',
       actions: [
         { type: 'highlight', anchor: { grid: 'I2', of: 'chart1' } },
         { type: 'circle', anchor: { grid: 'D4', of: 'chart1' } }
@@ -64,7 +64,7 @@ export function fixtureLesson(): Step[] {
       orbTarget: { grid: 'E5', of: 'chart1' }
     },
     {
-      narration: 'And here is a small diagram of how the substrate fits the active site.',
+      spoken: 'And here is a small diagram of how the substrate fits the active site.',
       actions: [
         {
           type: 'diagram',
@@ -74,7 +74,7 @@ export function fixtureLesson(): Step[] {
       ]
     },
     {
-      narration: 'That is the whole story. Let me clear the board.',
+      spoken: 'That is the whole story. Let me clear the board.',
       actions: [{ type: 'clear' }]
     }
   ];

@@ -37,6 +37,10 @@ let currentStream: LessonStreamHandle | undefined;
 let fixtureActive = false;
 let sttTabId: number | undefined;
 let offscreenCreating: Promise<void> | null = null;
+/** ONE run id per lesson ask: every forwarded LESSON_* message carries it and
+ * the client drops messages (and timers/speech events) from older runs. A new
+ * question increments it AND aborts the old stream. */
+let lessonRunId = 0;
 
 /* ---------- settings ---------- */
 
@@ -75,6 +79,7 @@ async function getLessonLevel(): Promise<LessonLevel> {
 /* ---------- lesson lifecycle ---------- */
 
 function interruptLesson(): void {
+  lessonRunId++;
   currentStream?.abort();
   currentStream = undefined;
   fixtureActive = false;
@@ -86,9 +91,9 @@ function finishLesson(tabId: number | undefined, error?: string): void {
   phase = 'idle';
   if (error !== undefined) lastError = error;
   if (error === undefined) {
-    postTab(tabId, { type: 'LESSON_DONE' });
+    postTab(tabId, { type: 'LESSON_DONE', runId: lessonRunId });
   } else {
-    postTab(tabId, { type: 'LESSON_ERROR', error: error.slice(0, 300) });
+    postTab(tabId, { type: 'LESSON_ERROR', error: error.slice(0, 300), runId: lessonRunId });
   }
 }
 
@@ -181,6 +186,10 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
     }
 
     // 4. Stream from the proxy; forward validated steps to the tab.
+    // A new question aborts the old stream AND bumps the run id: any late
+    // line from the aborted stream is dropped by the runId guard below.
+    lessonRunId++;
+    const streamRun = lessonRunId;
     phase = 'streaming';
     const [proxyUrl, installId] = await Promise.all([getBackendUrl(), getInstallId()]);
     currentStream = streamLesson({
@@ -188,10 +197,22 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
       request: candidate.data,
       installId,
       handlers: {
-        onPlan: (topic) => postTab(tabId, { type: 'LESSON_PLAN', topic }),
-        onStep: (step) => postTab(tabId, { type: 'LESSON_STEP', step }),
-        onDone: () => finishLesson(tabId),
-        onError: (error) => finishLesson(tabId, error)
+        onPlan: (topic, lid) => {
+          if (streamRun !== lessonRunId) return; // stale stream line: drop
+          postTab(tabId, { type: 'LESSON_PLAN', topic, runId: streamRun });
+        },
+        onStep: (step, lid) => {
+          if (streamRun !== lessonRunId) return; // stale stream line: drop
+          postTab(tabId, { type: 'LESSON_STEP', step, runId: streamRun });
+        },
+        onDone: () => {
+          if (streamRun !== lessonRunId) return;
+          finishLesson(tabId);
+        },
+        onError: (error) => {
+          if (streamRun !== lessonRunId) return;
+          finishLesson(tabId, error);
+        }
       }
     });
   } catch (err) {
@@ -202,11 +223,11 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
 /* ---------- fixture lesson (QA path, off by default) ---------- */
 
 const FIXTURE_STEPS: Array<Record<string, unknown>> = [
-  { narration: 'Here is your page. Watch this line — it is the key part.',
+  { spoken: 'Here is your page. Watch this line — it is the key part.',
     actions: [{ type: 'highlight', anchor: { textMatch: 'enzyme' } }] },
-  { narration: 'I marked the heading with a circle and numbered it.',
+  { spoken: 'I marked the heading with a circle and numbered it.',
     actions: [{ type: 'circle', anchor: { textMatch: 'Halogenation' } }, { type: 'badge', n: 1, anchor: { textMatch: 'Halogenation' } }] },
-  { narration: 'And a label for the main idea.',
+  { spoken: 'And a label for the main idea.',
     actions: [{ type: 'label', text: 'key idea', anchor: { textMatch: 'bromine' } }] }
 ];
 

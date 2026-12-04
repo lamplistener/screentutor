@@ -1,8 +1,11 @@
 // ScreenTutor content script entry — mounts the overlay in a Shadow DOM on
 // activation (orb click or the toggle-orb hotkey), keeps page CSS out.
 import { mount } from './overlay/root';
+import { initDevLog } from './devlog';
 import type { Player } from './player/player';
 import { fixtureLesson } from './player/fixture';
+
+initDevLog();
 
 let mounted: { unmount: () => void; player: Player } | null = null;
 

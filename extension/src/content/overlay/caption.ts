@@ -14,7 +14,28 @@ export class Caption {
     ].join(';');
     ui.appendChild(this.el);
   }
-  show(words: string) { this.el.textContent = words; this.el.style.display = 'block'; this.place(); }
+  private current = '';
+  show(words: string) { this.current = words; this.el.textContent = words; this.el.style.display = 'block'; this.place(); }
+  /** Highlight the word containing charIndex (REAL boundary events only —
+   * engines without boundaries never call this, the caption stays plain). */
+  highlight(charIndex: number) {
+    const text = this.current;
+    if (!text) return;
+    let s = Math.min(charIndex, text.length - 1);
+    let e = s;
+    while (s > 0 && !/\s/.test(text[s - 1])) s--;
+    while (e < text.length && !/\s/.test(text[e])) e++;
+    if (s >= e) return;
+    this.el.textContent = '';
+    this.el.appendChild(document.createTextNode(text.slice(0, s)));
+    const mark = document.createElement('span');
+    mark.style.background = 'rgba(96,120,255,0.55)';
+    mark.style.borderRadius = '3px';
+    mark.textContent = text.slice(s, e);
+    this.el.appendChild(mark);
+    this.el.appendChild(document.createTextNode(text.slice(e)));
+    this.place();
+  }
   hide() { this.el.style.display = 'none'; }
   place() {
     const r = this.orb.el.getBoundingClientRect();

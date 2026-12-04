@@ -2,7 +2,6 @@
 //   idle -> preparing -> playing -> done | interrupted
 // Per step: resolve anchors -> glide the orb -> narrate (Phase 4 voice; a
 // timed fake caption until then) -> draw actions staggered across the first
-// ~60% of the narration -> wait -> fade previous annotations to 35%.
 //
 // Safety (section 8.8): steps validate with zod here too; renderers never
 // throw (every draw is guarded); unresolvable anchors drop silently and the
@@ -22,6 +21,7 @@ import { drawLabel } from '../overlay/renderers/label';
 import { drawPath } from '../overlay/renderers/path';
 import { devLog, ensureHaloFilter, renderSettings, type RenderCtx } from '../overlay/renderers/common';
 import { createTtsProvider, type TtsProvider, type TtsUtterance } from '../voice/tts';
+import { speakStep } from '../voice/speakStep';
 
 export type PlayerState = 'idle' | 'preparing' | 'playing' | 'done' | 'interrupted';
 
@@ -32,7 +32,7 @@ export interface PlayerDeps {
     glideTo(x: number, y: number): void;
     setState(s: 'idle' | 'thinking' | 'speaking'): void;
   };
-  caption: { show(w: string): void; hide(): void };
+  caption: { show(w: string): void; highlight(charIndex: number): void; hide(): void };
   /** Real voice when provided (cloud via the SW, local fallback). Absent ->
    * the timed fake caption runs exactly as before. */
   tts?: TtsProvider;
@@ -56,12 +56,10 @@ interface Registration {
 }
 
 const FADE_OLD = renderSettings.fadeOld; // live via renderSettings at use time
-const ACTION_DRAW_MS = 0.6; // actions land across the first 60% of narration
 const REDRAW_THROTTLE_MS = 120; // one re-anchor per annotation per ~120ms
 const MUTATION_DEBOUNCE_MS = 100;
 const SETTLE_STABLE_MS = 100; // scroll position unchanged for this long
 const SETTLE_TIMEOUT_MS = 1500;
-const TTS_SAFETY_PAD_MS = 4000; // onEnd safety net over the estimated duration
 const LINGER_BEFORE_CLEAR_MS = 10_000;
 const INTER_STEP_TIMEOUT_MS = 45_000; // a streamed step must arrive within this, or the lesson ends gracefully // ink lingers after the lesson, then fades + clears
 
@@ -78,6 +76,9 @@ export class Player {
   private pageMap: PageMap | null = null;
   private readonly tts: TtsProvider | null;
   private currentUtterance: TtsUtterance | null = null;
+  /** ONE run id: every timer callback, speech event and stream dispatch
+   * checks it. startRun/interrupt bump it — stale callbacks no-op. */
+  private runId = 0;
   /** Pre-synthesized next-step audio (keyed by queue index): step N+1's voice
    * is ready the moment step N ends — no network pause between steps. */
   private prefetches = new Map<number, Promise<TtsUtterance | null>>();
@@ -163,6 +164,11 @@ export class Player {
 
   /** Enqueue several pre-validated steps (fixture / batch path). */
   enqueueValid(...steps: StepType[]): void {
+    // the stream already ended (LESSON_DONE ran): late lines from the same
+    // run are framing noise (the model emitted done mid-stream and kept
+    // talking) — playing them would RESTART the lesson from step 0. A
+    // genuinely new run resets streamDone via stopAll() in the runId gate.
+    if (this.streamDone) return;
     this.queue.push(...steps);
     // a waiting run loop resumes the moment steps land (no stall)
     const waiter = this.streamWaiter;
@@ -174,6 +180,7 @@ export class Player {
 
   private startRun(): void {
     this.running = true;
+    this.runId++; // a fresh run invalidates every timer/speech from the last
     this.streamDone = false;
     this.idx = 0;
     this.groups = [];
@@ -181,6 +188,14 @@ export class Player {
     this.setState('preparing');
     this.deps.orb.setState('thinking');
     void this.run();
+  }
+
+  /** Run-stamped timer: the callback no-ops once the run id moved. */
+  private after(ms: number, fn: () => void): void {
+    const rid = this.runId;
+    this.timers.push(window.setTimeout(() => {
+      if (rid === this.runId) fn();
+    }, ms));
   }
 
   private async run(): Promise<void> {
@@ -234,7 +249,6 @@ export class Player {
     // groups[0..n-2] to 35%; reusing one group broke it forever
     // (@breaker's HIGH finding, verified with an opacity timeline)
     this.groups.push({ nodes: [] });
-    const words = step.narration.split(/\s+/).filter(Boolean);
 
     // resolve every action's anchor UP FRONT with live element refs
     // (ResizeObserver + scrollIntoView need them); unresolvable ones drop
@@ -278,62 +292,54 @@ export class Player {
       this.deps.orb.glideTo(biggest.x - 28, biggest.y - 28);
     }
 
-    // narrate: real TTS when a provider is wired (cloud via the SW proxy,
-    // local speechSynthesis fallback); the timed fake caption otherwise.
-    // Actions stagger across the first ~60% of the (estimated or real)
-    // narration; the caption tracks spoken words via boundary events when the
-    // engine provides them, else the audio-clock estimate, else the timer.
+    // narrate: sentence-by-sentence via speakStep (one string, one clock).
+    // The caption IS the spoken text — set in each utterance's onstart.
+    // Actions fire on CUES: the speech reaching the cue's char index (with
+    // no word events, at the start of the sentence containing the cue).
     this.deps.orb.setState('speaking');
     this.deps.caption.show('');
 
-    // prompt v2: TTS reads `spoken` (the sound-optimized text); the caption
-    // pill shows `narration` (the short on-screen text). Words/caption always
-    // derive from narration; the voice derives from spoken ?? narration.
-    const spokenText = step.spoken ?? step.narration;
-    const spokenWords = spokenText.split(/\s+/).filter(Boolean);
+    // prompt v2/v3: spoken is the ONLY text (caption === speech).
+    const spokenText = step.spoken;
 
-    let duration = Math.max(2400, words.length * 260);
-    let utter: TtsUtterance | null = null;
-    utter = await this.getUtterance(this.idx, spokenText);
-    if (this.stateValue === 'interrupted') {
-      if (utter) utter.stop();
-      return;
-    }
-    if (utter) duration = Math.max(duration, utter.durationEstimateMs);
+    // cue plan: every drawable action mapped to the char index where its cue
+    // appears in spoken (uncued = 0 → fires at the first speech progress).
+    const cuePlan = prepared
+      .filter((p) => p.rects || p.action.type === 'clear' || p.action.type === 'diagram')
+      .map((p) => {
+        const cue = (p.action as { cue?: string }).cue;
+        const at = cue ? spokenText.toLowerCase().indexOf(cue.toLowerCase()) : 0;
+        return { p, charIndex: at >= 0 ? at : 0 };
+      })
+      .sort((a, b) => a.charIndex - b.charIndex);
+    let cueCursor = 0;
+    const fireCuesUpTo = (charIndex: number) => {
+      while (cueCursor < cuePlan.length && cuePlan[cueCursor].charIndex <= charIndex) {
+        const e = cuePlan[cueCursor++];
+        this.draw(e.p.action, e.p.resolution, e.p.rects, prepared);
+        devLog(`run=${this.runId} cue@${e.charIndex}: ${e.p.action.type}`);
+      }
+    };
+    // uncued actions still draw even without any speech progress: arm a
+    // first-tick fallback so an onstart-less engine never strands them
+    this.after(2500, () => fireCuesUpTo(Number.MAX_SAFE_INTEGER));
 
-    const drawable = prepared.filter(
-      (p) => p.rects || p.action.type === 'clear' || p.action.type === 'diagram'
+    const rid = this.runId;
+    const stale = () => rid !== this.runId || (this.stateValue as PlayerState) === 'interrupted';
+    await speakStep(
+      { getUtterance: (text) => this.getUtterance(text) },
+      spokenText,
+      rid,
+      stale,
+      {
+        onProgress: (charIndex) => fireCuesUpTo(charIndex),
+        onSentence: (span) => this.deps.caption.show(span.text),
+        onWord: (charIndex) => this.deps.caption.highlight(charIndex),
+        onDone: () => devLog(`run=${rid} step speech done (${spokenText.length} chars)`)
+      }
     );
-    drawable.forEach((p, i) => {
-      const at = (duration * ACTION_DRAW_MS * i) / Math.max(1, drawable.length);
-      this.timers.push(window.setTimeout(() => this.draw(p.action, p.resolution, p.rects, prepared), at));
-    });
-
-    if (utter) {
-      const ended = new Promise<void>((resolve) => utter.onEnd(resolve));
-      utter.onBoundary((spokenWords) => {
-        // a stop()/interrupt can flush a trailing boundary event AFTER the
-        // interrupt hid the caption — never re-show in the interrupted state
-        if ((this.stateValue as PlayerState) === 'interrupted') return;
-        const upto = Math.min(words.length, Math.max(1, spokenWords + 1));
-        this.deps.caption.show(words.slice(0, upto).join(' '));
-      });
-      this.currentUtterance = utter;
-      utter.play();
-      // pre-synthesize the NEXT step while this one speaks — when the next
-      // step is already streamed, its audio is ready on end (no pause)
-      const nextStep = this.queue[this.idx + 1];
-      if (nextStep) this.prefetchNext(this.idx + 1, nextStep.spoken ?? nextStep.narration);
-      await Promise.race([ended, this.sleep(duration + TTS_SAFETY_PAD_MS)]);
-      utter.stop();
-      this.currentUtterance = null;
-    } else {
-      this.revealWords(words, duration);
-      await this.sleep(duration);
-    }
-    // TS narrowed stateValue after the pre-TTS check, but interrupt() can run
-    // DURING the awaited playback race — re-read without the narrowing
-    if ((this.stateValue as PlayerState) === 'interrupted') return;
+    if (stale()) return;
+    fireCuesUpTo(Number.MAX_SAFE_INTEGER); // anything not yet cued lands now
     this.deps.caption.hide();
     this.deps.orb.setState('thinking');
 
@@ -464,45 +470,19 @@ export class Player {
   /** Pre-synthesis: one step ahead, keyed by queue index. Stale entries
    * (interrupt/new question) are dropped by clearing the map in startRun/
    * interrupt, and a finished prefetch for an old index self-removes. */
-  private prefetchNext(stepIndex: number, narration: string): void {
-    if (!this.tts || this.prefetches.has(stepIndex)) return;
-    const pending = this.tts
-      .synthesize(narration, stepIndex)
-      .catch(() => null);
-    this.prefetches.set(stepIndex, pending);
-    void pending.then(() => {
-      if (stepIndex < this.idx) this.prefetches.delete(stepIndex);
-    });
-  }
-
-  /** The utterance for a step: the pre-synthesized one when it exists, else
-   * synthesize now. Falls back to null (timed fake caption) on any failure. */
-  private async getUtterance(stepIndex: number, narration: string): Promise<TtsUtterance | null> {
+  /** The utterance for one SENTENCE (speakStep synthesizes per sentence —
+   * per-sentence /tts is ~1s, keeping first-audio latency low). Falls back
+   * to null (timed fallback) on any failure. */
+  private async getUtterance(text: string): Promise<TtsUtterance | null> {
     if (!this.tts) return null;
-    const pending = this.prefetches.get(stepIndex);
-    if (pending) {
-      this.prefetches.delete(stepIndex);
-      try {
-        return await pending;
-      } catch {
-        return null;
-      }
-    }
     try {
-      return await this.tts.synthesize(narration, stepIndex);
+      const utter = await this.tts.synthesize(text, this.idx);
+      if (utter) this.currentUtterance = utter; // stopAll can cancel it
+      return utter;
     } catch (e) {
       devLog('tts synthesis failed, falling back to timed caption:', e);
       return null;
     }
-  }
-
-  private revealWords(words: string[], duration: number): void {
-    words.forEach((w, i) => {
-      const t = window.setTimeout(() => {
-        this.deps.caption.show(words.slice(0, i + 1).join(' '));
-      }, (duration * 0.75 * i) / Math.max(1, words.length));
-      this.timers.push(t);
-    });
   }
 
   /** Draw one action. NEVER throws — failures drop the action silently.
@@ -918,7 +898,7 @@ export class Player {
     // the session is over: the ink lingers briefly so the user can review
     // the final state, then fades out and clears (user: the highlights and
     // drawings used to stay on the page forever after the lesson)
-    this.timers.push(window.setTimeout(() => this.retireInk(), LINGER_BEFORE_CLEAR_MS));
+    this.after(LINGER_BEFORE_CLEAR_MS, () => this.retireInk());
   }
 
   /** Fade all lesson ink out, then remove it — the post-lesson cleanup. */
@@ -950,20 +930,23 @@ export class Player {
     const waiter = this.streamWaiter;
     if (waiter) { this.streamWaiter = null; waiter(); }
     this.setState('interrupted');
-    this.timers.push(window.setTimeout(() => this.retireInk(), LINGER_BEFORE_CLEAR_MS));
+    this.after(LINGER_BEFORE_CLEAR_MS, () => this.retireInk());
     this.deps.caption.show('Sorry — ' + error.slice(0, 60));
-    this.timers.push(window.setTimeout(() => this.deps.caption.hide(), 4000));
+    this.after(4000, () => this.deps.caption.hide());
     this.deps.orb.setState('idle');
     this.running = false;
   }
 
-  /** User interrupt (Esc / new question): clean cancellation — timers, sleeps,
-   * drawings, queue and ACTIVE AUDIO all go (section 7 / 11). The observers
-   * and text index SURVIVE: the next lesson needs them. Full teardown happens
-   * in destroy(). */
-  interrupt(): void {
+  /** Stop EVERYTHING for the current run: bump the run id (every stale timer,
+   * speech event and stream dispatch no-ops), cancel speech, clear timers and
+   * drawings. Canonical cancellation — interrupt() and new-run adoption call
+   * this. */
+  stopAll(): void {
+    this.runId++;
     this.wakeSleeps();
     this.clearTimers();
+    this.streamDone = false; // a new run may stream again
+    this.streamWaiter = null;
     if (this.currentUtterance) {
       try {
         this.currentUtterance.stop();
@@ -972,8 +955,16 @@ export class Player {
       }
       this.currentUtterance = null;
     }
-    this.prefetches.clear(); // in-flight synthesis results are discarded
     this.clearDrawings();
+  }
+
+  /** User interrupt (Esc / new question): clean cancellation — timers, sleeps,
+   * drawings, queue and ACTIVE AUDIO all go (section 7 / 11). The observers
+   * and text index SURVIVE: the next lesson needs them. Full teardown happens
+   * in destroy(). */
+  interrupt(): void {
+    this.stopAll();
+    this.prefetches.clear(); // in-flight synthesis results are discarded
     this.queue = [];
     this.idx = 0;
     this.setState('interrupted');

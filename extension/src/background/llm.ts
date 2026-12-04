@@ -11,8 +11,8 @@ import { LessonRequest, LessonStreamLine, Step } from '../shared/schema';
 export const FIRST_STEP_TIMEOUT_MS = 45_000; // the vision model's time-to-first-step exceeds 20s regularly (user-hit); aligned with the inter-step budget
 
 export interface LessonStreamHandlers {
-  onPlan(topic: string): void;
-  onStep(step: Step): void;
+  onPlan(topic: string, lid: number): void;
+  onStep(step: Step, lid: number): void;
   onDone(): void;
   onError(error: string): void;
 }
@@ -22,11 +22,11 @@ export interface LessonStreamHandle {
 }
 
 export type LineVerdict =
-  | { kind: 'step'; step: Step }
+  | { kind: 'step'; step: Step; lid: number }
   | { kind: 'done' }
   | { kind: 'error'; error: string }
   | { kind: 'skip' }
-  | { kind: 'plan'; topic: string }; // prompt v2: forwarded as the visible 'Teaching: …' signal
+  | { kind: 'plan'; topic: string; lid: number }; // prompt v2: forwarded as the visible 'Teaching: …' signal
 
 /**
  * Pure line classifier — one NDJSON line in, a verdict out. DOM-free so it is
@@ -48,6 +48,12 @@ export function classifyLine(line: string): LineVerdict {
     const e = (obj as { error?: unknown }).error;
     return { kind: 'error', error: (typeof e === 'string' && e.trim() ? e : 'proxy reported an error').slice(0, 300) };
   }
+  // the proxy tags every forwarded line with a monotonic lid — extract it
+  // before validating the payload (the client drops lines whose lid is not
+  // current, so a stale stream can never paint over a newer lesson)
+  const rec = obj as { lid?: unknown };
+  const lid = typeof rec.lid === 'number' && Number.isFinite(rec.lid) ? rec.lid : -1;
+  delete rec.lid;
   const parsed = LessonStreamLine.safeParse(obj);
   if (!parsed.success) return { kind: 'skip' };
   if ('done' in parsed.data) return { kind: 'done' };
@@ -55,9 +61,9 @@ export function classifyLine(line: string): LineVerdict {
   if ('plan' in parsed.data) {
     const plan = parsed.data as { plan?: { topic?: unknown } };
     const topic = typeof plan.plan?.topic === 'string' ? plan.plan.topic.slice(0, 80) : '';
-    return { kind: 'plan', topic };
+    return { kind: 'plan', topic, lid };
   }
-  return { kind: 'step', step: parsed.data as Step };
+  return { kind: 'step', step: parsed.data as Step, lid };
 }
 
 /**
@@ -112,12 +118,12 @@ export function streamLesson(opts: {
         return;
       case 'plan':
         sawStep = false;
-        handlers.onPlan(verdict.topic);
+        handlers.onPlan(verdict.topic, verdict.lid);
         return;
       case 'step':
         sawStep = true;
-        disarmTimer(); // first valid step arrived: the 20s gate is passed
-        handlers.onStep(verdict.step);
+        disarmTimer(); // first valid step arrived: the gate is passed
+        handlers.onStep(verdict.step, verdict.lid);
         return;
     }
   };

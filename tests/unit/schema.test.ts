@@ -108,10 +108,10 @@ describe('Action (section 9 — discriminated union, all 8 types)', () => {
 });
 
 describe('Step (section 9)', () => {
-  const step = (over: Record<string, unknown>) => Step.safeParse(Object.assign({ narration: 'ok' }, over));
+  const step = (over: Record<string, unknown>) => Step.safeParse(Object.assign({ spoken: 'ok' }, over));
   it('accepts a valid step with actions and orbTarget', () => {
     const r = Step.safeParse({
-      narration: 'Two sentences max, spoken aloud.',
+      spoken: 'Two sentences max, spoken aloud.',
       actions: [{ type: 'circle', anchor: { target: 'e1' } }],
       orbTarget: { target: 'e1' }
     });
@@ -119,18 +119,22 @@ describe('Step (section 9)', () => {
     if (r.success) expect(r.data.actions).toHaveLength(1);
   });
   it('defaults actions to [] and allows omitting orbTarget', () => {
-    const r = Step.safeParse({ narration: 'narration only' });
+    const r = Step.safeParse({ spoken: 'the caption and the speech are one string' });
     expect(r.success).toBe(true);
     if (r.success) expect(r.data.actions).toEqual([]);
     expect(r.success && r.data.orbTarget).toBeUndefined();
   });
-  it('narration is required, 1..280 chars', () => {
-    expect(step({ narration: '' }).success).toBe(false);
-    expect(step({ narration: 'x'.repeat(280) }).success).toBe(true);
-    expect(step({ narration: 'x'.repeat(281) }).success).toBe(false);
-    // narration truly required (base object without it must fail)
+  it('spoken is required, 1..600 chars (the ONE string: caption === speech)', () => {
+    expect(step({ spoken: '' }).success).toBe(false);
+    expect(step({ spoken: 'x'.repeat(600) }).success).toBe(true);
+    expect(step({ spoken: 'x'.repeat(601) }).success).toBe(false);
+    // spoken truly required (base object without it must fail)
     expect(Step.safeParse({ actions: [] }).success).toBe(false);
     expect(Step.safeParse({}).success).toBe(false);
+  });
+  it('actions carry an optional cue (substring of spoken)', () => {
+    expect(Step.safeParse({ spoken: 'look here', actions: [{ type: 'clear', cue: 'look' }] }).success).toBe(true);
+    expect(Step.safeParse({ spoken: 'look here', actions: [{ type: 'clear', cue: 'x'.repeat(201) }] }).success).toBe(false);
   });
   it('max 6 actions per step', () => {
     const six = Array.from({ length: 6 }, () => ({ type: 'clear' }));
@@ -149,13 +153,15 @@ describe('Step (section 9)', () => {
 
 describe('LessonStreamLine (NDJSON transport, section 9)', () => {
   it('accepts a Step line and the {done:true} terminator', () => {
-    expect(LessonStreamLine.safeParse({ narration: 'hi', actions: [] }).success).toBe(true);
+    expect(LessonStreamLine.safeParse({ spoken: 'hi', actions: [] }).success).toBe(true);
     expect(LessonStreamLine.safeParse({ done: true }).success).toBe(true);
   });
-  it('rejects {done:false} and empty lines; a bare narration line IS a valid Step (actions default [])', () => {
+  it('rejects {done:false} and empty lines; a bare spoken line IS a valid Step (actions default [])', () => {
     expect(LessonStreamLine.safeParse({ done: false }).success).toBe(false);
     expect(LessonStreamLine.safeParse({}).success).toBe(false);
-    expect(LessonStreamLine.safeParse({ narration: 'hi' }).success).toBe(true);
+    // narration-only lines FAIL the client schema now — the proxy maps them to spoken
+    expect(LessonStreamLine.safeParse({ narration: 'hi' }).success).toBe(false);
+    expect(LessonStreamLine.safeParse({ spoken: 'hi' }).success).toBe(true);
   });
 });
 
@@ -202,7 +208,7 @@ describe('Msg (cross-context protocol, validated on receipt)', () => {
     for (const m of [
       { type: 'TOGGLE_ORB' },
       { type: 'ASK', question: 'explain this' },
-      { type: 'LESSON_STEP', step: { narration: 'hi', actions: [] } },
+      { type: 'LESSON_STEP', step: { spoken: 'hi', actions: [] } },
       { type: 'LESSON_DONE' },
       { type: 'LESSON_ERROR', error: 'boom' },
       { type: 'INTERRUPT' },
@@ -216,6 +222,6 @@ describe('Msg (cross-context protocol, validated on receipt)', () => {
     expect(Msg.safeParse({ type: 'ASK' }).success).toBe(false);
     expect(Msg.safeParse({}).success).toBe(false);
     // no pixel-coordinate or arbitrary-payload smuggling through the pipe
-    expect(Msg.safeParse({ type: 'LESSON_STEP', step: { narration: 'hi', actions: [{ type: 'px', x: 412 }] } }).success).toBe(false);
+    expect(Msg.safeParse({ type: 'LESSON_STEP', step: { spoken: 'hi', actions: [{ type: 'px', x: 412 }] } }).success).toBe(false);
   });
 });
