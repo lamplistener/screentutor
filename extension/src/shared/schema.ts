@@ -46,9 +46,13 @@ export const Action = z.discriminatedUnion('type', [
   z.object({ type: z.literal('circle'), ...AnchorFields }),
   z.object({ type: z.literal('highlight'), ...AnchorFields }),
   z.object({ type: z.literal('arrow'), from: Target, to: Target, cue: CueField }),
-  // the flowing dot: a glowing dot travels from -> to, looping while the
-  // step plays — the literal "current flows" visualization
-  z.object({ type: z.literal('flow'), from: Target, to: Target, cue: CueField }),
+  // the flowing dot: a glowing dot travels from -> to (straight), or ALONG A
+  // VECTOR PATH (of + points in element-relative fractions) so it FOLLOWS the
+  // actual shape of the wire/pipe on the diagram. One of the two forms required.
+  z.object({ type: z.literal('flow'), from: Target.optional(), to: Target.optional(),
+    of: z.string().min(1).optional(),
+    points: z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])).min(2).max(40).optional(),
+    cue: CueField }),
   z.object({ type: z.literal('badge'), n: z.number().int().min(1).max(9), ...AnchorFields }),
   z.object({ type: z.literal('label'), text: z.string().max(40), ...AnchorFields }),
   z.object({ type: z.literal('path'), of: z.string().min(1), cue: CueField,

@@ -20,7 +20,7 @@ import { drawArrayVisual } from '../overlay/renderers/visual';
 import { drawHighlight } from '../overlay/renderers/highlight';
 import { drawLabel } from '../overlay/renderers/label';
 import { drawPath } from '../overlay/renderers/path';
-import { devLog, ensureHaloFilter, renderSettings, type RenderCtx } from '../overlay/renderers/common';
+import { devLog, ensureHaloFilter, renderSettings, oneRect, type RenderCtx } from '../overlay/renderers/common';
 import { createTtsProvider, type TtsProvider, type TtsUtterance } from '../voice/tts';
 import { speakStep } from '../voice/speakStep';
 
@@ -465,8 +465,10 @@ export class Player {
   private resolveAction(action: Action): TargetResolution | null {
     switch (action.type) {
       case 'arrow':
-      case 'flow':
         return this.safeTarget(action.from); // `to` resolved at draw time
+      case 'flow':
+        // straight form resolves `from`; the vector form resolves the host
+        return this.safeTarget(action.from ?? { target: action.of ?? '' });
       case 'path':
         return this.safeTarget({ target: action.of });
       default:
@@ -549,11 +551,19 @@ export class Player {
           break;
         }
         case 'flow': {
-          // the glowing dot travels from -> to, looping while the step plays
-          target = action.from;
-          toTarget = action.to;
-          const toRects = this.safeTarget(action.to)?.rects || null;
-          node = drawFlow(ctx, drawRects, toRects ? clipRectsToViewport(toRects, ctx.viewport) : null);
+          // the glowing dot: straight (from->to) or ALONG A VECTOR PATH
+          // (of + points — follows the actual wire/pipe shape on the image)
+          if (action.of && action.points && action.points.length >= 2) {
+            target = { target: action.of };
+            const hostRects = this.safeTarget(target)?.rects || null;
+            const host = oneRect(clipRectsToViewport(hostRects || [], ctx.viewport));
+            node = drawFlow(ctx, null, null, action.points, host);
+          } else {
+            target = action.from ?? null;
+            toTarget = action.to ?? null;
+            const toRects = action.to ? this.safeTarget(action.to)?.rects || null : null;
+            node = drawFlow(ctx, drawRects, toRects ? clipRectsToViewport(toRects, ctx.viewport) : null);
+          }
           break;
         }
         case 'path':
