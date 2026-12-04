@@ -189,6 +189,18 @@ export function placeDiagramCard(
   avoid: Rect | null,
   margin = 12
 ): Rect {
+  // the user's preference: CENTER of the viewport, semi-transparent, as long
+  // as it does not sit on the text being highlighted — fall back to the
+  // corner search only when the center would cover the avoided rect.
+  const centered: Rect = {
+    x: Math.round((viewport.w - size.w) / 2),
+    y: Math.round((viewport.h - size.h) / 2),
+    w: size.w,
+    h: size.h
+  };
+  if (!avoid || !rectsIntersect(centered, avoid)) {
+    return clampRect(centered, viewport, margin);
+  }
   const inX = viewport.w - margin - size.w;
   const inY = viewport.h - margin - size.h;
   const corners: Rect[] = [

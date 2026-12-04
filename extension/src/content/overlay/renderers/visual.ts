@@ -43,7 +43,8 @@ export function drawArrayVisual(
     'position:fixed', 'left:' + Math.round(rect.x) + 'px', 'top:' + Math.round(rect.y) + 'px',
     'width:' + CARD_W + 'px', 'min-height:' + CARD_H + 'px',
     'padding:14px', 'border-radius:14px',
-    'background:rgba(16,22,46,0.88)', 'color:#e8ecff',
+    'background:rgba(16,22,46,0.72)', 'color:#e8ecff',
+    'backdrop-filter:blur(3px)', '-webkit-backdrop-filter:blur(3px)',
     'font:600 15px/1.4 -apple-system, Segoe UI, Roboto, sans-serif',
     'box-shadow:0 6px 24px rgba(0,0,0,0.45)', 'backdrop-filter:blur(6px)'
   ].join(';');
