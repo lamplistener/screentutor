@@ -313,8 +313,11 @@ export class Player {
 
     // cue plan: every drawable action mapped to the char index where its cue
     // appears in spoken (uncued = 0 → fires at the first speech progress).
+    // visual/clear/diagram have NO page anchor (rects null) but MUST still
+    // fire — the filter used to drop the visual card entirely (it never
+    // rendered: the array animation was silently skipped every step).
     const cuePlan = prepared
-      .filter((p) => p.rects || p.action.type === 'clear' || p.action.type === 'diagram')
+      .filter((p) => p.rects || p.action.type === 'clear' || p.action.type === 'diagram' || p.action.type === 'visual')
       .map((p) => {
         const cue = (p.action as { cue?: string }).cue;
         const at = cue ? spokenText.toLowerCase().indexOf(cue.toLowerCase()) : 0;
