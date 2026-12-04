@@ -82,6 +82,9 @@ export class Player {
   private prefetches = new Map<number, Promise<TtsUtterance | null>>();
   /** The current teaching card (prompt v2 visuals) — replaced in place. */
   private visualCard: HTMLElement | null = null;
+  /** The run loop's wait-for-stream-steps gate: enqueueValid resolves it. */
+  private streamWaiter: (() => void) | null = null;
+  private streamDone = false;
   private rafId = 0;
   private mutationObserver: MutationObserver | null = null;
   private mutationDebounce = 0;
@@ -160,6 +163,9 @@ export class Player {
   /** Enqueue several pre-validated steps (fixture / batch path). */
   enqueueValid(...steps: StepType[]): void {
     this.queue.push(...steps);
+    // a waiting run loop resumes the moment steps land (no stall)
+    const waiter = this.streamWaiter;
+    if (waiter) { this.streamWaiter = null; waiter(); return; }
     if (this.stateValue === 'interrupted' || this.stateValue === 'done' || this.stateValue === 'idle') {
       this.startRun();
     }
@@ -167,6 +173,7 @@ export class Player {
 
   private startRun(): void {
     this.running = true;
+    this.streamDone = false;
     this.idx = 0;
     this.groups = [];
     this.prefetches.clear(); // stale utterances from a previous lesson never play
@@ -183,10 +190,20 @@ export class Player {
       if (this.stateValue === 'interrupted') return;
       this.idx++;
       if (this.idx >= this.queue.length) {
-        // stream may add more — wait in `thinking` until done/error arrives
+        // the stream may add more — WAIT for it instead of returning. The
+        // old return raced the burst delivery: steps enqueued while
+        // stateValue was 'playing' never resumed the loop (running stayed
+        // true, enqueueValid only startRun()s on idle/done) — the lesson
+        // stalled after ~2 steps whenever the whole stream arrived during
+        // step 1's playback.
         this.setState('playing');
         this.deps.orb.setState('thinking');
-        return;
+        if (this.streamDone) return;
+        await new Promise<void>((r) => { this.streamWaiter = r; });
+        // interrupt() flips stateValue during the await — the narrowed type
+        // can't see it (same control-flow quirk as the pre-synthesis check)
+        if ((this.stateValue as PlayerState) === 'interrupted' || this.streamDone) return;
+        continue;
       }
     }
   }
@@ -872,6 +889,9 @@ export class Player {
   finish(): void {
     this.wakeSleeps();
     this.clearTimers();
+    this.streamDone = true;
+    const waiter = this.streamWaiter;
+    if (waiter) { this.streamWaiter = null; waiter(); }
     this.setState('done');
     this.deps.caption.hide();
     this.deps.orb.setState('idle');
@@ -899,6 +919,9 @@ export class Player {
   fail(error: string): void {
     this.wakeSleeps();
     this.clearTimers();
+    this.streamDone = true;
+    const waiter = this.streamWaiter;
+    if (waiter) { this.streamWaiter = null; waiter(); }
     this.setState('interrupted');
     this.timers.push(window.setTimeout(() => this.retireInk(), LINGER_BEFORE_CLEAR_MS));
     this.deps.caption.show('Sorry — ' + error.slice(0, 60));
