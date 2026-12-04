@@ -177,8 +177,13 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
     // capture so automation can exercise the pipeline without an activeTab
     // gesture (tech-lead integration aid) — routed through the SAME
     // downscale/redact/grid-burn pipeline as production.
-    const devStored = await chrome.storage.local.get('devScreenshot');
-    const shot = typeof devStored.devScreenshot === 'string' && devStored.devScreenshot.length > 500
+    // DEV BYPASS: only when BOTH devMode and devScreenshot are set — a stale
+    // devScreenshot alone hijacked a REAL user snip once (the capture cropped
+    // the OLD automation screenshot instead of the live tab). The QA harness
+    // sets both; production never does.
+    const devStored = await chrome.storage.local.get(['devScreenshot', 'devMode']);
+    const shot = devStored.devMode === true &&
+      typeof devStored.devScreenshot === 'string' && devStored.devScreenshot.length > 500
       ? await captureFromBase64(
           devStored.devScreenshot,
           { w: context?.viewport[0] ?? 0, h: context?.viewport[1] ?? 0 },
