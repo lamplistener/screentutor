@@ -5,7 +5,7 @@
 // hardening; the daily cap is a stub now.
 import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { LessonRequest, Step, LessonStreamLine } from '../../extension/src/shared/schema.ts';
-import { SYSTEM_PROMPT } from './prompt.ts';
+import { SYSTEM_PROMPT, NDJSON_FRAMING } from './prompt.ts';
 
 const PORT = Number(process.env.PORT || 8787);
 const BASE_URL = process.env.LLM_BASE_URL || 'https://api.ilmu.ai/v1';
@@ -87,7 +87,7 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
     { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + lesson.screenshotBase64 } }
   ];
 
-  const upstream = await fetch(BASE_URL.replace(/\/+$/, '') + '/chat/completions', {
+  const callUpstream = (reinforce: boolean) => fetch(BASE_URL.replace(/\/+$/, '') + '/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -97,9 +97,14 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
       model: MODEL,
       max_tokens: 4000,
       stream: true,
-      messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: userContent }]
+      messages: [
+        { role: 'system', content: reinforce ? SYSTEM_PROMPT + '\n\n' + NDJSON_FRAMING : SYSTEM_PROMPT },
+        { role: 'user', content: userContent }
+      ]
     })
   });
+
+  let upstream = await callUpstream(false);
 
   if (!upstream.ok || !upstream.body) {
     res.statusCode = 502;
@@ -113,6 +118,7 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
   // vision model takes 60-200s for the FULL reply. Aggregate-then-emit is
   // fatal; incremental brace-matched emission is the fix.
   let text = '';
+  let rawText = '';
   const decoder = new TextDecoder();
   let buffer = '';
   const emitValidLines = async (chunk: string) => {
@@ -160,13 +166,45 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
         const evt = JSON.parse(payload);
         // OpenAI-compatible SSE: choices[0].delta.content
         const delta = evt.choices && evt.choices[0] && evt.choices[0].delta;
-        if (delta && typeof delta.content === 'string') await emitValidLines(delta.content);
+        if (delta && typeof delta.content === 'string') { rawText += delta.content; await emitValidLines(delta.content); }
       } catch { /* partial SSE line, wait for more */ }
     }
     buffer = buffer.slice(buffer.lastIndexOf('\n') + 1);
   }
   // flush anything complete left in the tail
   await emitValidLines('');
+  if (sent === 0 && rawText.trim()) {
+    // ZERO valid steps: the model slipped its output format (prose, fences,
+    // a refusal). Diagnostic log + ONE retry with the NDJSON reinforcement.
+    console.log('[proxy] zero steps emitted (' + rawText.length + ' chars reply, starts: ' + JSON.stringify(rawText.slice(0, 80)) + ') — retrying with NDJSON reinforcement');
+    try {
+      upstream = await callUpstream(true);
+      if (upstream.ok && upstream.body) {
+        buffer = '';
+        const reader2 = upstream.body.getReader();
+        for (;;) {
+          const { done, value } = await reader2.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          for (const line of buffer.split('\n')) {
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (payload === '[DONE]') continue;
+            try {
+              const evt = JSON.parse(payload);
+              const delta = evt.choices && evt.choices[0] && evt.choices[0].delta;
+              if (delta && typeof delta.content === 'string') { rawText += delta.content; await emitValidLines(delta.content); }
+            } catch { /* partial SSE line, wait for more */ }
+          }
+          buffer = buffer.slice(buffer.lastIndexOf('\n') + 1);
+        }
+        await emitValidLines('');
+      }
+    } catch (err) {
+      console.log('[proxy] retry failed: ' + String((err as Error).message || err).slice(0, 120));
+    }
+  }
+  if (sent === 0) writeLine(res, { error: 'The tutor returned no teachable steps. Try rephrasing your question.' });
   if (!doneSeen) writeLine(res, { done: true });
   res.end();
 }
