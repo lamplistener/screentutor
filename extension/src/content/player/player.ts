@@ -209,10 +209,14 @@ export class Player {
       this.idx++;
       if (this.idx >= this.queue.length) {
         // DONE ALREADY ARRIVED while the last step was playing? finish() ran
-        // during playback — do NOT clobber its 'done' state with 'playing'
-        // (that froze the orb in thinking forever: the observed stuck state
-        // was playing/running=false/streamDone=true). Check FIRST.
-        if (this.streamDone || (this.stateValue as PlayerState) === 'done') return;
+        // during playback — re-assert it (the step continuation may have set
+        // 'thinking' AFTER finish's idle: the user saw the orb stuck in
+        // thinking forever). finish() is idempotent here and re-arms the
+        // retire timer; then leave — do NOT fall into the wait.
+        if (this.streamDone || (this.stateValue as PlayerState) === 'done') {
+          this.finish();
+          return;
+        }
         // the stream may add more — WAIT for it instead of returning. The
         // old return raced the burst delivery: steps enqueued while
         // stateValue was 'playing' never resumed the loop (running stayed
@@ -330,7 +334,10 @@ export class Player {
     this.after(2500, () => fireCuesUpTo(Number.MAX_SAFE_INTEGER));
 
     const rid = this.runId;
-    const stale = () => rid !== this.runId || (this.stateValue as PlayerState) === 'interrupted';
+    const stale = () =>
+      rid !== this.runId ||
+      (this.stateValue as PlayerState) === 'interrupted' ||
+      (this.stateValue as PlayerState) === 'done'; // DONE landed mid-step: bail, the orb stays idle
     await speakStep(
       { getUtterance: (text) => this.getUtterance(text) },
       spokenText,
