@@ -26,7 +26,7 @@ import {
 import { captureScreenshot, captureFromBase64 } from './capture';
 import { streamLesson, type LessonStreamHandle } from './llm';
 
-const DEFAULT_BACKEND_URL = 'http://localhost:8787';
+const DEFAULT_BACKEND_URL = 'http://20.239.187.104:8787'; // the hosted proxy — users never enter a key
 const CONTEXT_TIMEOUT_MS = 3000;
 
 type Phase = 'idle' | 'preparing' | 'streaming';
