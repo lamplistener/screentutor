@@ -109,7 +109,8 @@ async function streamLesson(req: IncomingMessage, res: ServerResponse) {
 
   if (!upstream.ok || !upstream.body) {
     res.statusCode = 502;
-    writeLine(res, { error: 'LLM upstream HTTP ' + upstream.status });
+    const detail = await upstream.text().catch(() => '');
+    writeLine(res, { error: 'LLM upstream HTTP ' + upstream.status + (detail ? ': ' + detail.slice(0, 220) : '') });
     return res.end();
   }
 

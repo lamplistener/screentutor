@@ -129,7 +129,7 @@ export function streamLesson(opts: {
   };
 
   firstStepTimer = setTimeout(() => {
-    fail('The tutor did not respond within 20 seconds. Check that the backend proxy is running, then try again.');
+    fail('The tutor is unreachable right now. If it keeps failing, open Options and turn on "Backup — bring your own key", then try again.');
   }, FIRST_STEP_TIMEOUT_MS);
 
   (async () => {
