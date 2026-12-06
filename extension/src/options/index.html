@@ -24,6 +24,20 @@
   <input type="url" id="backendUrl" placeholder="http://localhost:8787" />
   <div class="hint">The proxy that holds the LLM key and streams the lesson (NDJSON). No API key ever lives in this extension.</div>
 
+  <div class="dev">
+    <label>Backup — bring your own key</label>
+    <div class="row">
+      <input type="checkbox" id="byokEnabled" style="width:auto" />
+      <span class="hint">If the backend above is unreachable, talk to the LLM directly with your own key.</span>
+    </div>
+    <label for="byokKey">API key (backup)</label>
+    <input type="text" id="byokKey" placeholder="sk-..." autocomplete="off" />
+    <label for="byokUrl">API base URL (backup)</label>
+    <input type="url" id="byokUrl" placeholder="https://api.ilmu.ai/v1" />
+    <label for="byokModel">Model (backup)</label>
+    <input type="text" id="byokModel" placeholder="ilmu-glm-5.3-flash" />
+  </div>
+
   <label for="voice">Voice (spoken lessons)</label>
   <select id="voice"><option value="">Browser default</option></select>
 

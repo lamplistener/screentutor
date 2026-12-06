@@ -8,6 +8,10 @@
 const KEYS = ['backendUrl', 'voiceURI', 'inkColor', 'fadeOpacity', 'fixtureMode', 'lessonLevel'] as const;
 
 const backendUrl = document.getElementById('backendUrl') as HTMLInputElement;
+const byokEnabled = document.getElementById('byokEnabled') as HTMLInputElement;
+const byokKey = document.getElementById('byokKey') as HTMLInputElement;
+const byokUrl = document.getElementById('byokUrl') as HTMLInputElement;
+const byokModel = document.getElementById('byokModel') as HTMLInputElement;
 const voiceSelect = document.getElementById('voice') as HTMLSelectElement;
 const levelSelect = document.getElementById('level') as HTMLSelectElement;
 const inkColor = document.getElementById('inkColor') as HTMLInputElement;
@@ -31,7 +35,12 @@ speechSynthesis.onvoiceschanged = () => void populateVoices(voiceSelect.value);
 
 async function load(): Promise<void> {
   const s = await chrome.storage.local.get([...KEYS]);
-  backendUrl.value = typeof s.backendUrl === 'string' && s.backendUrl ? s.backendUrl : 'http://localhost:8787';
+  backendUrl.value = typeof s.backendUrl === 'string' && s.backendUrl ? s.backendUrl : 'http://20.239.187.104:8787';
+  const byok = (s.byok as { enabled?: boolean; apiKey?: string; baseUrl?: string; model?: string } | undefined) || {};
+  byokEnabled.checked = byok.enabled === true;
+  byokKey.value = typeof byok.apiKey === 'string' ? byok.apiKey : '';
+  byokUrl.value = typeof byok.baseUrl === 'string' && byok.baseUrl ? byok.baseUrl : 'https://api.ilmu.ai/v1';
+  byokModel.value = typeof byok.model === 'string' && byok.model ? byok.model : 'ilmu-glm-5.3-flash';
   inkColor.value = typeof s.inkColor === 'string' && s.inkColor ? s.inkColor : '#5b3fd1';
   fade.value = typeof s.fadeOpacity === 'number' ? String(s.fadeOpacity) : '0.35';
   fixture.checked = s.fixtureMode === true;
@@ -45,6 +54,12 @@ document.getElementById('save')?.addEventListener('click', async () => {
   const url = backendUrl.value.trim() || 'http://localhost:8787';
   await chrome.storage.local.set({
     backendUrl: url,
+    byok: {
+      enabled: byokEnabled.checked,
+      apiKey: byokKey.value.trim(),
+      baseUrl: byokUrl.value.trim() || 'https://api.ilmu.ai/v1',
+      model: byokModel.value.trim() || 'ilmu-glm-5.3-flash'
+    },
     voiceURI: voiceSelect.value,
     inkColor: inkColor.value,
     fadeOpacity: Number(fade.value),

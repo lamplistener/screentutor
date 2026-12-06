@@ -5,8 +5,8 @@
 // hardening; the daily cap is a stub now.
 import { createServer, IncomingMessage, ServerResponse } from 'node:http';
 import { LessonRequest, Step, LessonStreamLine } from '../../extension/src/shared/schema.ts';
-import { SYSTEM_PROMPT, NDJSON_FRAMING } from './prompt.ts';
-import { toSpeech } from './tospeech.ts';
+import { SYSTEM_PROMPT, NDJSON_FRAMING } from '../../extension/src/shared/prompt.ts';
+import { toSpeech } from '../../extension/src/shared/tospeech.ts';
 
 const PORT = Number(process.env.PORT || 8787);
 const BASE_URL = process.env.LLM_BASE_URL || 'https://api.ilmu.ai/v1';

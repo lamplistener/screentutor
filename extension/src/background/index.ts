@@ -25,6 +25,7 @@ import {
 } from '../shared/messages';
 import { captureScreenshot, captureFromBase64 } from './capture';
 import { streamLesson, type LessonStreamHandle } from './llm';
+import { proxyAlive } from '../shared/direct';
 
 const DEFAULT_BACKEND_URL = 'http://20.239.187.104:8787'; // the hosted proxy — users never enter a key
 const CONTEXT_TIMEOUT_MS = 3000;
@@ -34,6 +35,7 @@ let phase: Phase = 'idle';
 let lastError: string | undefined;
 let lessonTabId: number | undefined;
 let currentStream: LessonStreamHandle | undefined;
+let directControllers: AbortController[] = [];
 let fixtureActive = false;
 let sttTabId: number | undefined;
 let offscreenCreating: Promise<void> | null = null;
@@ -82,6 +84,8 @@ function interruptLesson(): void {
   lessonRunId++;
   currentStream?.abort();
   currentStream = undefined;
+  for (const c of directControllers) { try { c.abort(); } catch { /* noop */ } }
+  directControllers = [];
   fixtureActive = false;
   phase = 'idle';
 }
@@ -217,12 +221,55 @@ async function handleAsk(msg: AskMessage, senderTabId: number | undefined): Prom
         candidate.error.issues.slice(0, 3).map((i) => i.message).join('; '));
     }
 
-    // 4. Stream from the proxy; forward validated steps to the tab.
-    // The run id was bumped at LESSON_START (the tab already adopted it);
-    // a new question aborts the old stream AND bumps it again.
+    // 4. Stream: the hosted proxy first; if it is unreachable AND the user
+    // configured their own key (BYO), fall back to the direct LLM call.
     const streamRun = lessonRunId;
     phase = 'streaming';
-    const [proxyUrl, installId] = await Promise.all([getBackendUrl(), getInstallId()]);
+    const [proxyUrl, installId, byok] = await Promise.all([
+      getBackendUrl(), getInstallId(), chrome.storage.local.get(['byok'])
+    ]);
+    const byokCfg = (byok.byok as { enabled?: boolean; apiKey?: string; baseUrl?: string; model?: string; ttsModel?: string; ttsVoice?: string } | undefined);
+    const useDirect = !await proxyAlive(proxyUrl) && byokCfg?.enabled === true && typeof byokCfg.apiKey === 'string' && byokCfg.apiKey.length > 10;
+    const handlers = {
+      onPlan: (topic: string) => {
+        if (streamRun !== lessonRunId) return; // stale stream line: drop
+        postTab(tabId, { type: 'LESSON_PLAN', topic, runId: streamRun });
+      },
+      onStep: (step: import('../shared/schema').Step) => {
+        if (streamRun !== lessonRunId) return; // stale stream line: drop
+        postTab(tabId, { type: 'LESSON_STEP', step, runId: streamRun });
+      },
+      onDone: () => {
+        if (streamRun !== lessonRunId) return;
+        finishLesson(tabId);
+      },
+      onError: (error: string) => {
+        if (streamRun !== lessonRunId) return;
+        finishLesson(tabId, error);
+      }
+    };
+    if (useDirect && byokCfg) {
+      const controller = new AbortController();
+      directControllers.push(controller);
+      const { streamLessonDirect } = await import('../shared/direct');
+      void streamLessonDirect(
+        {
+          enabled: true,
+          apiKey: byokCfg.apiKey!,
+          baseUrl: byokCfg.baseUrl || 'https://api.ilmu.ai/v1',
+          model: byokCfg.model || 'ilmu-glm-5.3-flash',
+          ttsModel: byokCfg.ttsModel,
+          ttsVoice: byokCfg.ttsVoice
+        },
+        candidate.data,
+        handlers,
+        controller.signal
+      ).finally(() => {
+        directControllers = directControllers.filter((c) => c !== controller);
+        if (streamRun === lessonRunId && phase === 'streaming') finishLesson(tabId);
+      });
+      return;
+    }
     currentStream = streamLesson({
       proxyUrl,
       request: candidate.data,
@@ -341,13 +388,20 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     case 'TTS_SPEAK': {
       const msg = TtsSpeak.safeParse(raw);
       if (!msg.success) return false;
-      getBackendUrl().then((proxyUrl) =>
-        fetch(proxyUrl.replace(/\/+$/, '') + '/tts', {
+      getBackendUrl().then(async (proxyUrl) => {
+        const alive = await proxyAlive(proxyUrl).catch(() => false);
+        const stored = await chrome.storage.local.get(['byok']);
+        const cfg = stored.byok as { enabled?: boolean; apiKey?: string; baseUrl?: string; model?: string; ttsModel?: string; ttsVoice?: string } | undefined;
+        if (!alive && cfg?.enabled === true && cfg.apiKey) {
+          const { ttsDirect } = await import('../shared/direct');
+          return ttsDirect({ enabled: true, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl || 'https://api.ilmu.ai/v1', model: cfg.model || 'ilmu-glm-5.3-flash', ttsModel: cfg.ttsModel, ttsVoice: cfg.ttsVoice }, msg.data.text);
+        }
+        return fetch(proxyUrl.replace(/\/+$/, '') + '/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text: msg.data.text })
-        })
-      )
+        }).then(async (r) => r.json().catch(() => ({ ok: false, error: 'bad proxy response' })));
+      })
         .then(async (res) => {
           const data = await res.json().catch(() => ({ ok: false, error: 'bad proxy response' }));
           sendResponse({

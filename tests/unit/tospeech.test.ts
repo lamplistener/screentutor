@@ -1,7 +1,7 @@
 // The proxy-side pronunciation dictionary: symbols/numbers become speakable
 // words BEFORE forwarding — the client never rewrites text (one string).
 import { describe, it, expect } from 'vitest';
-import { toSpeech } from '../../server/src/tospeech';
+import { toSpeech } from '../../extension/src/shared/tospeech';
 
 describe('toSpeech (the pronunciation dictionary lives at the proxy)', () => {
   it('expands small integers to words', () => {
