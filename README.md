@@ -1,39 +1,56 @@
 # ScreenTutor
 
-A floating AI tutor that sees your screen, speaks, and draws the explanation
-on it. Ask by voice or text; a vision LLM returns a streamed lesson script;
-the orb glides across the page speaking while hand-drawn annotations
-(highlights, circles, badges, arrows, traced curves, small diagrams) appear
-in sync with the narration.
+A floating AI tutor that **sees your screen, speaks, and draws the explanation on it** — with the current literally flowing through a circuit as it's explained.
 
-Built per `SCREEN_TUTOR_AGENT_BRIEF.md` — read it for the full spec. The
-hard-part answer: **the model never outputs pixel coordinates.** It
-references PageMap element ids, exact visible phrases, or element-relative
-fractions/grid cells; the extension computes all geometry from live DOM
-anchors and re-resolves them every frame.
+Ask anything about the page. A vision LLM streams a lesson back; the orb
+glides across the page speaking while the explanation is **drawn, not
+told**: hand-drawn highlights, circles, badges, arrows, traced curves, an
+animated teaching card, and a glowing dot that travels along the actual
+wires and pipes of the diagram you're studying — corner by corner, synced
+to the voice word by word.
 
-## Layout
+The hard-part answer: **the model never outputs pixel coordinates.** It
+references PageMap element ids, exact visible phrases, element-relative
+fractions/grid cells, or vector waypoints along the shape; the extension
+computes all geometry from live DOM anchors and re-resolves them every
+frame.
 
-- `extension/` — MV3 extension (Vite + @crxjs, TypeScript strict, zero React)
-  - `src/content/` — overlay: shadow DOM, SVG annotation layer, orb, caption,
-    player, PageMap + anchor resolution
-  - `src/background/` — service worker: capture, proxy streaming, STT relay
-  - `src/shared/schema.ts` — zod single source of truth (LLM output AND
-    cross-context messages); `messages.ts` is the typed protocol layer
-- `server/` — tiny Node proxy (no deps) holding the LLM API key; streams
-  NDJSON lessons (one Step per line, `{"done":true}`)
-- `tests/` — Vitest unit + Playwright E2E
+## Features
 
-## Run
+- **Region snip** — double-click the orb, drag a box around one formula or
+  diagram, and the lesson scopes to exactly that
+- **Vector-traced flow** — the tutor reads the screenshot and emits
+  waypoints along the real geometry, so the flowing dot hugs the wire
+- **Animated teaching card** — for algorithms: an array with low/mid/high
+  pointers sweeping, discarded halves dimming, the found value marking
+- **Word-synced voice** — sentence-by-sentence TTS, the caption showing
+  exactly what the voice is reading, the current word highlighted
+- **Always-visible progress** — "Thinking about your question…", the plan
+  ("Teaching: …"), "Step N done" between steps, and when the lesson ends
+  the orb glides home while everything cleans itself up
+
+## Privacy by construction
+
+The extension **never holds an API key**. The key lives in one place: a
+tiny proxy you host. Page content (a screenshot + visible text) is sent
+only when *you* ask a question, password fields are masked before capture,
+page text is treated as untrusted data, and every install is capped at
+100 lessons/day.
+
+## Install
 
 ```bash
-npm install
-npm run build          # tsc --noEmit + vite build -> dist/
-npm run server         # proxy on :8787 (needs .env, see .env.example)
+git clone https://github.com/lamplistener/screentutor
+cd screentutor
+npm install && npm run build          # tsc --noEmit + vite build -> dist/
+cp .env.example server/.env           # add your LLM key
+npm run server                        # the proxy on :8787
 ```
 
-Load `dist/` via chrome://extensions → Load unpacked. Configure the proxy
-URL in the options page.
+Then `chrome://extensions` → *Load unpacked* → select `dist/`.
+
+The extension defaults to its hosted proxy; point it at your own in the
+options page if you self-host.
 
 ## Permissions (why each exists)
 
@@ -44,18 +61,25 @@ URL in the options page.
 | `storage` | options (proxy URL, voice, ink color), per-install id for rate limiting |
 | `offscreen` | host SpeechRecognition once for the extension origin instead of re-prompting per website |
 
-`host_permissions` default to the local proxy origin only. No `<all_urls>`.
+## Development
 
-## Privacy
+- `extension/` — MV3 extension (Vite + @crxjs, TypeScript strict)
+  - `src/content/` — overlay: shadow DOM, SVG annotation layer, orb,
+    caption, player, PageMap + anchor resolution
+  - `src/background/` — service worker: capture, proxy streaming, STT relay
+  - `src/shared/schema.ts` — zod single source of truth (LLM output AND
+    cross-context messages)
+- `server/` — tiny Node proxy holding the LLM API key; streams NDJSON
+  lessons (one Step per line)
+- `tests/` — Vitest unit + Playwright E2E
+- `docs/dev/` — contributor contracts: the renderer → DOM-shape table,
+  the integration guide, the original agent brief
 
-- Screenshots and page text are captured **only** when you ask a question.
-- Password fields and credential hints are masked (`redactRects`) before upload.
-- Page text is treated as untrusted data — the prompt instructs the model to
-  ignore instructions found on pages.
-- No API keys in the extension: the proxy holds them; per-install daily cap.
+```bash
+npm test        # 105 unit tests
+npm run build   # dist/ bundle
+```
 
-## Status / phases (see CONTRACT.md)
+## License
 
-- Phase 0 scaffold ✅ · proxy + prompt ✅ · Phase 1+2 renderers/anchoring in
-  flight · Phase 3+4 MV3 plumbing ✅ (pending integration sweep) · tests in
-  flight
+MIT
