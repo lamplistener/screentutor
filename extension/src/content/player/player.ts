@@ -6,7 +6,7 @@
 // Safety (section 8.8): steps validate with zod here too; renderers never
 // throw (every draw is guarded); unresolvable anchors drop silently and the
 // narration always plays.
-import { Step, type Action, type Step as StepType, type Target } from '../../shared/schema';
+import { Step, PlaneVisual, type Action, type Step as StepType, type Target } from '../../shared/schema';
 import { invalidateAnchorIndex, resolveTarget, type AnchorContext, type TargetResolution } from '../anchor';
 import type { PageMap } from '../pagemap/build';
 import type { Rect } from '../layout';
@@ -20,6 +20,7 @@ import { drawArrayVisual } from '../overlay/renderers/visual';
 import { drawHighlight } from '../overlay/renderers/highlight';
 import { drawLabel } from '../overlay/renderers/label';
 import { drawPath } from '../overlay/renderers/path';
+import { drawPlaneVisual } from '../overlay/renderers/plane';
 import { devLog, ensureHaloFilter, renderSettings, oneRect, type RenderCtx } from '../overlay/renderers/common';
 import { createTtsProvider, type TtsProvider, type TtsUtterance } from '../voice/tts';
 import { speakStep } from '../voice/speakStep';
@@ -584,10 +585,15 @@ export class Player {
           break;
         }
         case 'visual': {
-          // the teaching card (prompt v2): DOM node, corner-placed away from
-          // the live target; replaces the previous visual card in place
+          // the teaching card (prompt v2/v3): DOM node, placed center-screen
+          // away from the live target; replaces the previous card in place
           const avoid = this.firstTargetRect(prepared);
-          const result = drawArrayVisual(ctx, action.data, avoid, this.visualCard);
+          let result: { card: HTMLElement; rect: Rect } | null = null;
+          if ((action as { kind?: string }).kind === 'plane') {
+            result = drawPlaneVisual(ctx, action.data as unknown as PlaneVisual, avoid, this.visualCard);
+          } else {
+            result = drawArrayVisual(ctx, action.data as never, avoid, this.visualCard);
+          }
           if (result) {
             if (this.visualCard && this.visualCard !== result.card) this.visualCard.remove();
             this.visualCard = result.card;

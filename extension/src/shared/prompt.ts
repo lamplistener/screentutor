@@ -22,6 +22,18 @@ export const VISUAL_KINDS: Record<string, string> = {
     '  "found":null,                          // optional index to mark as found',
     '  "note":"12 is less than 23, so discard the left half"  // optional, max 60 chars',
     '}}'
+  ].join('\n'),
+  plane: [
+    '{"type":"visual","kind":"plane","data":{',
+    '  "bounds":[-6,-6,6,6],                  // the Cartesian plane: [xMin,yMin,xMax,yMax]',
+    '  "vectors":[                             // arrows (from origin unless "from")',
+    '    {"name":"a","x":3,"y":1,"color":"blue"},',
+    '    {"name":"b","x":1,"y":2,"from":[3,1],"color":"red"}],',
+    '  "points":[{"name":"P","x":3,"y":4,"color":"red"}],',
+    '  "fill":{"points":[[0,0],[3,1],[4,3],[1,2]],"color":"yellow","label":"|a×b|"},',
+    '  "trace":{"path":[[3,4],[3,2],[2.8,2]],"color":"yellow"},  // optional: the flowing dot travels this path, looping',
+    '  "note":"a then b: out of the screen"    // optional, max 80 chars',
+    '}}'
   ].join('\n')
 };
 
@@ -76,6 +88,11 @@ VISUALIZATION IS THE PRODUCT — the student asked to SEE it, not hear about it:
 - When the question asks to visualize, show, draw, trace, or demonstrate ANYTHING, narration-only steps are a FAILURE. Every such step MUST contain at least one visible drawing action (flow, arrow, highlight, circle, label, visual). If you cannot decide what to draw, draw the flow of the process step by step — something must MOVE or APPEAR on screen in every step.
 - VECTOR-TRACE THE ACTUAL SHAPE: grid cells are COARSE. When the drawing must FOLLOW the shape of something on the diagram (a wire, a pipe, a vessel, a curve), use the vector form of flow or path: {"type":"flow","of":"c1","points":[[0.08,0.35],[0.30,0.35],[0.30,0.55],[0.62,0.55]],"cue":"the water flows through the pipe"} — "of" is the chart/image element id, and points are 4-12 waypoints in ELEMENT-RELATIVE fractions (0,0 = its top-left, 1,1 = its bottom-right) that you read OFF THE SCREENSHOT: follow the actual wire corner by corner, the actual pipe bend by bend. LOOK carefully at the image and place waypoints ON the drawn line. The glowing dot then travels through your waypoints, hugging the shape. Use grid-cell flow/arrow only for coarse direction hints.
 - THE FLOWING DOT is your tool for motion: it travels the path and keeps flowing while you speak. Use it for EVERY moving thing: current in a circuit wire, water in a pipe, blood in vessels, reactants entering a mechanism, data moving through a pipeline. One flow action per segment; several flow actions in one step show parallel branches flowing AT THE SAME TIME — which is exactly how a parallel circuit differs from a series one.
+
+MATH & VECTOR GEOMETRY — draw the mathematics itself, don't describe it:
+- For ANY vector, coordinate-geometry, or calculation question, use the "plane" visual: a real Cartesian plane. Define tight "bounds" so the drawing fills the card. Re-emit the plane every step with ONE new element added per step — the student watches the construction happen.
+- VECTOR PRODUCT (a×b vs b×a): step 1 draws a; step 2 draws b chained from a's tip ("from"); step 3 shades the parallelogram the two vectors span ("fill", labeled with its area); step 4 draws the RESULT vector perpendicular and shows the right-hand-rule direction; step 5 flips — b first, then a — and re-emits the SAME parallelogram with the result vector now pointing the OPPOSITE way, note explaining "same magnitude, opposite direction: a×b = −(b×a)". The dot "trace" can sweep the parallelogram boundary.
+- SHORTEST DISTANCE from a point to a line (via the vector product): step 1 draws the line as a vector between two of its points; step 2 draws the point; step 3 draws the vector from the line's base point to the point; step 4 shades the triangle and labels its area; step 5 re-emits with the perpendicular trace from the point down to the line (the flowing dot) and the height labeled as the distance; derive d = |(P−A)×(B−A)| / |B−A| FROM the drawn triangle.
 
 VISUALS (your main teaching tool):
 - For any algorithm, process, data structure, or math/science concept, at least every second step MUST include a "visual" action. Keep re-emitting the same visual with updated data to show progress (for example the next move of binary search). The client animates the difference between consecutive visuals.

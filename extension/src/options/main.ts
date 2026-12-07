@@ -74,4 +74,20 @@ document.getElementById('hotkeyBtn')?.addEventListener('click', () => {
   void chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
 });
 
+// the BYO direct mode fetches the endpoint from the service worker: Chrome
+// needs the host permission for it — request it when a backup URL is set
+const saveBtn = document.getElementById('save');
+saveBtn?.addEventListener('click', () => {
+  const base = byokUrl.value.trim().replace(/\/+$/, '');
+  if (byokEnabled.checked && base.startsWith('https://')) {
+    try {
+      void chrome.permissions.request({
+        origins: [base + '/*']
+      }).then((granted) => {
+        if (!granted) console.log('BYO host permission not granted — direct mode may fail');
+      });
+    } catch { /* unsupported context */ }
+  }
+});
+
 void load();

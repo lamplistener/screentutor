@@ -36,10 +36,44 @@ export const ArrayVisual = z.object({
 });
 export type ArrayVisual = z.infer<typeof ArrayVisual>;
 
+export const PlaneVisual = z.object({
+  // the world bounds of the drawn Cartesian plane: [xMin, yMin, xMax, yMax]
+  bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+  // vectors drawn as arrows from `from` (default [0,0]) to x,y — labeled
+  vectors: z.array(z.object({
+    name: z.string().max(12),
+    x: z.number(),
+    y: z.number(),
+    from: z.tuple([z.number(), z.number()]).optional(),
+    color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']).optional()
+  })).max(6).optional(),
+  // labeled points
+  points: z.array(z.object({
+    name: z.string().max(12),
+    x: z.number(),
+    y: z.number(),
+    color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']).optional()
+  })).max(6).optional(),
+  // a shaded polygon (the parallelogram/triangle a cross product spans)
+  fill: z.object({
+    points: z.array(z.tuple([z.number(), z.number()])).min(3).max(8),
+    color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']),
+    label: z.string().max(24).optional()
+  }).optional(),
+  // the flowing dot travels this world-space path, looping (e.g. the
+  // perpendicular hop from a point to the line)
+  trace: z.object({
+    path: z.array(z.tuple([z.number(), z.number()])).min(2).max(12),
+    color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']).optional()
+  }).optional(),
+  note: z.string().max(80).optional()
+});
+export type PlaneVisual = z.infer<typeof PlaneVisual>;
+
 export const VisualAction = z.object({
   type: z.literal('visual'),
-  kind: z.literal('array'), // new kinds ONLY after the client has a renderer
-  data: ArrayVisual
+  kind: z.enum(['array', 'plane']), // new kinds ONLY after the client has a renderer
+  data: z.union([ArrayVisual, PlaneVisual])
 });
 
 export const Action = z.discriminatedUnion('type', [
