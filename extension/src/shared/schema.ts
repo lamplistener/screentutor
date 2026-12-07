@@ -39,12 +39,16 @@ export type ArrayVisual = z.infer<typeof ArrayVisual>;
 export const PlaneVisual = z.object({
   // the world bounds of the drawn Cartesian plane: [xMin, yMin, xMax, yMax]
   bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
-  // vectors drawn as arrows from `from` (default [0,0]) to x,y — labeled
+  // draw the z axis (a skewed projection) — for 3D vectors/dot products
+  zAxis: z.boolean().optional(),
+  // vectors drawn as arrows from `from` (default [0,0]) to x,y — labeled.
+  // z is optional: with z set the renderer projects it onto the skewed axis
   vectors: z.array(z.object({
     name: z.string().max(12),
     x: z.number(),
     y: z.number(),
-    from: z.tuple([z.number(), z.number()]).optional(),
+    z: z.number().optional(),
+    from: z.tuple([z.number(), z.number(), z.number().optional()]).optional(),
     color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']).optional()
   })).max(6).optional(),
   // labeled points
@@ -52,18 +56,33 @@ export const PlaneVisual = z.object({
     name: z.string().max(12),
     x: z.number(),
     y: z.number(),
+    z: z.number().optional(),
     color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']).optional()
   })).max(6).optional(),
-  // a shaded polygon (the parallelogram/triangle a cross product spans)
+  // a shaded polygon (the parallelogram/triangle a cross product spans);
+  // each point is [x, y] or [x, y, z]
   fill: z.object({
-    points: z.array(z.tuple([z.number(), z.number()])).min(3).max(8),
+    points: z.array(z.union([
+      z.tuple([z.number(), z.number()]),
+      z.tuple([z.number(), z.number(), z.number()])
+    ])).min(3).max(8),
     color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']),
     label: z.string().max(24).optional()
   }).optional(),
+  // an angle arc drawn between two NAMED vectors at their shared origin,
+  // labeled (e.g. "cos θ = d1·d2 / |d1||d2|") — for dot-product lessons
+  angle: z.object({
+    between: z.tuple([z.string().max(12), z.string().max(12)]),
+    label: z.string().max(40).optional(),
+    color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']).optional()
+  }).optional(),
   // the flowing dot travels this world-space path, looping (e.g. the
-  // perpendicular hop from a point to the line)
+  // perpendicular hop from a point to the line); each point [x,y] or [x,y,z]
   trace: z.object({
-    path: z.array(z.tuple([z.number(), z.number()])).min(2).max(12),
+    path: z.array(z.union([
+      z.tuple([z.number(), z.number()]),
+      z.tuple([z.number(), z.number(), z.number()])
+    ])).min(2).max(12),
     color: z.enum(['blue', 'red', 'green', 'yellow', 'purple']).optional()
   }).optional(),
   note: z.string().max(80).optional()

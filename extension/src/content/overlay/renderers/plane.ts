@@ -20,14 +20,7 @@ interface Pt {
 
 export function drawPlaneVisual(
   ctx: { viewport: Viewport; ui: HTMLElement },
-  data: {
-    bounds: [number, number, number, number];
-    vectors?: Array<{ name: string; x: number; y: number; from?: [number, number]; color?: string }>;
-    points?: Array<{ name: string; x: number; y: number; color?: string }>;
-    fill?: { points: Array<[number, number]>; color: string; label?: string };
-    trace?: { path: Array<[number, number]>; color?: string };
-    note?: string;
-  },
+  data: import('../../shared/schema').PlaneVisual,
   avoid: Rect | null,
   previous?: HTMLElement | null
 ): { card: HTMLElement; rect: Rect } | null {
@@ -35,10 +28,25 @@ export function drawPlaneVisual(
   if (!(xMax > xMin) || !(yMax > yMin)) return null;
   const W = CARD_W, H = CARD_H, pad = 34;
   const spanX = xMax - xMin, spanY = yMax - yMin;
-  const toPx = (p: Pt): Pt => ({
-    x: pad + ((p.x - xMin) / spanX) * (W - 2 * pad),
-    y: H - pad - ((p.y - yMin) / spanY) * (H - 2 * pad)
-  });
+
+  // the 3D projection: the xy plane maps normally; z tilts up-right
+  // (an axonometric sketch) so 3D vectors read correctly on a flat card
+  const zSkewX = 0.45, zSkewY = 0.5;
+  const has3D = data.zAxis === true ||
+    JSON.stringify(data).match(/"z":-?\d/); // any element carries a z
+  const zMaxAbs = has3D ? 4 : 0; // the z extent used by the skew
+  const toPx = (p: { x: number; y: number; z?: number }): Pt => {
+    const base = {
+      x: pad + ((p.x - xMin) / spanX) * (W - 2 * pad),
+      y: H - pad - ((p.y - yMin) / spanY) * (H - 2 * pad)
+    };
+    const z = p.z ?? 0;
+    return {
+      x: base.x + z * zSkewX * (W - 2 * pad) / Math.max(8, spanX),
+      y: base.y - z * zSkewY * (H - 2 * pad) / Math.max(8, spanY)
+    };
+  };
+  void zMaxAbs;
 
   const card = document.createElement('div');
   card.className = 'st-visual-card';
@@ -83,10 +91,17 @@ export function drawPlaneVisual(
   axisX.textContent = 'x';
   const axisY = el('text', { x: String(o.x + 8), y: String(pad * 0.7), fill: '#8ea6ff', 'font-size': '12' });
   axisY.textContent = 'y';
+  // the z axis: a skewed line from the origin when anything carries a z
+  if (has3D) {
+    const zTop = toPx({ x: 0, y: 0, z: 4 });
+    el('line', { x1: String(o.x), y1: String(o.y), x2: String(zTop.x), y2: String(zTop.y), stroke: '#8ea6ff', 'stroke-width': '2', 'stroke-dasharray': '4 4', opacity: '0.8' });
+    const zLbl = el('text', { x: String(zTop.x + 4), y: String(zTop.y + 4), fill: '#8ea6ff', 'font-size': '12' });
+    zLbl.textContent = 'z';
+  }
 
   // the shaded polygon (the spanned area)
   if (data.fill) {
-    const pts = data.fill.points.map(([fx, fy]) => toPx({ x: fx, y: fy }));
+    const pts = data.fill.points.map((q) => toPx({ x: q[0], y: q[1], z: q[2] ?? 0 }));
     el('polygon', {
       points: pts.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(' '),
       fill: COLORS[data.fill.color] || COLORS.blue,
@@ -102,8 +117,8 @@ export function drawPlaneVisual(
   // vectors: arrows with arrowheads + labels
   for (const v of data.vectors || []) {
     const color = COLORS[v.color || 'blue'];
-    const from = toPx({ x: v.from?.[0] ?? 0, y: v.from?.[1] ?? 0 });
-    const to = toPx({ x: v.x, y: v.y });
+    const from = toPx({ x: v.from?.[0] ?? 0, y: v.from?.[1] ?? 0, z: v.from?.[2] ?? 0 });
+    const to = toPx({ x: v.x, y: v.y, z: v.z ?? 0 });
     el('line', {
       x1: String(from.x), y1: String(from.y), x2: String(to.x), y2: String(to.y),
       stroke: color, 'stroke-width': '3.5', 'stroke-linecap': 'round'
@@ -127,17 +142,54 @@ export function drawPlaneVisual(
 
   // labeled points
   for (const pt of data.points || []) {
-    const p = toPx({ x: pt.x, y: pt.y });
+    const p = toPx({ x: pt.x, y: pt.y, z: pt.z });
     const color = COLORS[pt.color || 'red'];
     el('circle', { cx: String(p.x), cy: String(p.y), r: '5', fill: color });
     const lbl = el('text', { x: String(p.x + 9), y: String(p.y - 8), fill: color, 'font-size': '13', 'font-weight': '700' });
     lbl.textContent = pt.name;
   }
 
+  // the angle arc between two named vectors at their shared origin
+  if (data.angle) {
+    const [na, nb] = data.angle.between;
+    const va = (data.vectors || []).find((v) => v.name === na);
+    const vb = (data.vectors || []).find((v) => v.name === nb);
+    if (va && vb) {
+      const color = COLORS[data.angle.color || 'yellow'];
+      const shared = { x: va.from?.[0] ?? 0, y: va.from?.[1] ?? 0, z: va.from?.[2] ?? 0 };
+      const pa = toPx({ x: va.x, y: va.y, z: va.z });
+      const pb = toPx({ x: vb.x, y: vb.y, z: vb.z });
+      const po = toPx(shared);
+      const r = Math.min(42, Math.hypot(pa.x - po.x, pa.y - po.y) * 0.45);
+      const angA = Math.atan2(pa.y - po.y, pa.x - po.x);
+      const angB = Math.atan2(pb.y - po.y, pb.x - po.x);
+      // the short arc between the two directions
+      let d = angB - angA;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      const arc = el('path', {
+        d: `M ${po.x + r * Math.cos(angA)} ${po.y + r * Math.sin(angA)} ` +
+          `A ${r} ${r} 0 ${Math.abs(d) > Math.PI ? 1 : 0} ${d > 0 ? 1 : 0} ` +
+          `${po.x + r * Math.cos(angB)} ${po.y + r * Math.sin(angB)}`,
+        fill: 'none', stroke: color, 'stroke-width': '3'
+      });
+      arc.classList.add('st-plane-angle');
+      if (data.angle.label) {
+        const midA = angA + d / 2;
+        const lbl = el('text', {
+          x: String(po.x + (r + 16) * Math.cos(midA) - 24),
+          y: String(po.y + (r + 16) * Math.sin(midA)),
+          fill: color, 'font-size': '13', 'font-weight': '700'
+        });
+        lbl.textContent = data.angle.label;
+      }
+    }
+  }
+
   // the flowing dot along a world-space path, looping (cleanup-safe)
   let tracePts: Pt[] | null = null;
   if (data.trace && data.trace.path.length >= 2) {
-    tracePts = data.trace.path.map(([fx, fy]) => toPx({ x: fx, y: fy }));
+    tracePts = data.trace.path.map((q) => toPx({ x: q[0], y: q[1], z: q[2] ?? 0 }));
     const guide = el('polyline', {
       points: tracePts.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`).join(' '),
       fill: 'none', stroke: COLORS[data.trace.color || 'yellow'], 'stroke-width': '2.5',
