@@ -28,6 +28,12 @@ One deliberate trick under the hood: **the model never outputs pixel coordinates
 - **Word-synced voice** — the caption shows exactly what the voice is reading, the current word highlighted
 - **Privacy by construction** — the extension never holds an API key; a screenshot and visible text are sent only when *you* ask, and password fields are masked before capture
 
+Fun use case :
+
+https://github.com/user-attachments/assets/b607711f-8331-45dd-8e7b-06e8f14c9b14
+
+
+
 ## Install
 
 Full Video Guide on Installation : https://youtu.be/8IdOdv4rVxc
