@@ -27,7 +27,7 @@ import { captureScreenshot, captureFromBase64 } from './capture';
 import { streamLesson, type LessonStreamHandle } from './llm';
 import { proxyAlive } from '../shared/direct';
 
-const DEFAULT_BACKEND_URL = 'http://20.239.187.104:8787'; // the hosted proxy — users never enter a key
+const DEFAULT_BACKEND_URL = 'https://screentutor-proxy.screentutor-proxy.workers.dev'; // the Cloudflare Worker — HTTPS, key in the Worker's secrets
 const CONTEXT_TIMEOUT_MS = 3000;
 
 type Phase = 'idle' | 'preparing' | 'streaming';

@@ -65,7 +65,13 @@ export default {
           return json({ ok: false, error: 'TTS upstream HTTP ' + upstream.status + ': ' + detail }, 502);
         }
         const buf = await upstream.arrayBuffer();
-        return json({ ok: true, audioBase64: buf.toBase64(), mimeType: 'audio/mpeg' });
+        // Workers runtimes lack ArrayBuffer.toBase64 — chunked btoa instead
+        const bytes = new Uint8Array(buf);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 8192) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        }
+        return json({ ok: true, audioBase64: btoa(bin), mimeType: 'audio/mpeg' });
       } catch (err) {
         return json({ ok: false, error: String(err.message || err).slice(0, 200) }, 500);
       }

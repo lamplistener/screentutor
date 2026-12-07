@@ -8,7 +8,7 @@ export default defineManifest({
   permissions: ['activeTab', 'scripting', 'storage', 'offscreen'],
   host_permissions: [
     'http://localhost:8787/*',
-    'http://20.239.187.104:8787/*' // the hosted proxy (the key lives server-side)
+    'https://screentutor-proxy.screentutor-proxy.workers.dev/*' // the hosted proxy (the key lives in the Worker's secrets)
   ],
   optional_host_permissions: ['https://*/*'],
   background: { service_worker: 'src/background/index.ts', type: 'module' },

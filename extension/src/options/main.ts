@@ -22,7 +22,7 @@ const saved = document.getElementById('saved') as HTMLSpanElement;
 
 async function load(): Promise<void> {
   const s = await chrome.storage.local.get([...KEYS]);
-  backendUrl.value = typeof s.backendUrl === 'string' && s.backendUrl ? s.backendUrl : 'http://20.239.187.104:8787';
+  backendUrl.value = typeof s.backendUrl === 'string' && s.backendUrl ? s.backendUrl : 'https://screentutor-proxy.screentutor-proxy.workers.dev';
   const voicePref = typeof s.voiceURI === 'string' && s.voiceURI.startsWith('ilmu:') ? s.voiceURI : 'ilmu:voice_1';
   if (voicePref !== 'ilmu:voice_1') {
     voiceCustom.value = voicePref.slice(5);
@@ -45,7 +45,7 @@ async function load(): Promise<void> {
 }
 
 document.getElementById('save')?.addEventListener('click', async () => {
-  const url = backendUrl.value.trim() || 'http://20.239.187.104:8787';
+  const url = backendUrl.value.trim() || 'https://screentutor-proxy.screentutor-proxy.workers.dev';
   const effectiveVoice = voiceCustom.value.trim()
     ? 'ilmu:' + voiceCustom.value.trim()
     : voiceSelect.value || 'ilmu:voice_1';
