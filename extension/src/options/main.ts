@@ -12,6 +12,7 @@ const byokEnabled = document.getElementById('byokEnabled') as HTMLInputElement;
 const byokKey = document.getElementById('byokKey') as HTMLInputElement;
 const byokUrl = document.getElementById('byokUrl') as HTMLInputElement;
 const byokModel = document.getElementById('byokModel') as HTMLInputElement;
+const voiceCustom = document.getElementById('voiceCustom') as HTMLInputElement;
 const voiceSelect = document.getElementById('voice') as HTMLSelectElement;
 const levelSelect = document.getElementById('level') as HTMLSelectElement;
 const inkColor = document.getElementById('inkColor') as HTMLInputElement;
@@ -19,48 +20,44 @@ const fade = document.getElementById('fade') as HTMLSelectElement;
 const fixture = document.getElementById('fixture') as HTMLInputElement;
 const saved = document.getElementById('saved') as HTMLSpanElement;
 
-function populateVoices(selected: string): void {
-  const voices = speechSynthesis.getVoices();
-  // keep "Browser default" + previously selected first
-  voiceSelect.length = 1;
-  for (const v of voices) {
-    const opt = document.createElement('option');
-    opt.value = v.voiceURI;
-    opt.textContent = `${v.name} (${v.lang})`;
-    voiceSelect.appendChild(opt);
-  }
-  voiceSelect.value = selected && voices.some((v) => v.voiceURI === selected) ? selected : '';
-}
-speechSynthesis.onvoiceschanged = () => void populateVoices(voiceSelect.value);
-
 async function load(): Promise<void> {
   const s = await chrome.storage.local.get([...KEYS]);
   backendUrl.value = typeof s.backendUrl === 'string' && s.backendUrl ? s.backendUrl : 'http://20.239.187.104:8787';
-  const byok = (s.byok as { enabled?: boolean; apiKey?: string; baseUrl?: string; model?: string } | undefined) || {};
-  byokEnabled.checked = byok.enabled === true;
-  byokKey.value = typeof byok.apiKey === 'string' ? byok.apiKey : '';
-  byokUrl.value = typeof byok.baseUrl === 'string' && byok.baseUrl ? byok.baseUrl : 'https://api.ilmu.ai/v1';
-  byokModel.value = typeof byok.model === 'string' && byok.model ? byok.model : 'ilmu-glm-5.3-flash';
+  const voicePref = typeof s.voiceURI === 'string' && s.voiceURI.startsWith('ilmu:') ? s.voiceURI : 'ilmu:voice_1';
+  if (voicePref !== 'ilmu:voice_1') {
+    voiceCustom.value = voicePref.slice(5);
+    voiceSelect.value = '';
+  } else {
+    voiceSelect.value = 'ilmu:voice_1';
+    voiceCustom.value = '';
+  }
   inkColor.value = typeof s.inkColor === 'string' && s.inkColor ? s.inkColor : '#5b3fd1';
   fade.value = typeof s.fadeOpacity === 'number' ? String(s.fadeOpacity) : '0.35';
   fixture.checked = s.fixtureMode === true;
   const level = typeof s.lessonLevel === 'string' && ['beginner', 'intermediate', 'advanced'].includes(s.lessonLevel)
     ? s.lessonLevel : 'beginner';
   levelSelect.value = level;
-  populateVoices(typeof s.voiceURI === 'string' ? s.voiceURI : '');
+  const byok = (s.byok as { enabled?: boolean; apiKey?: string; baseUrl?: string; model?: string } | undefined) || {};
+  byokEnabled.checked = byok.enabled === true;
+  byokKey.value = typeof byok.apiKey === 'string' ? byok.apiKey : '';
+  byokUrl.value = typeof byok.baseUrl === 'string' && byok.baseUrl ? byok.baseUrl : 'https://api.ilmu.ai/v1';
+  byokModel.value = typeof byok.model === 'string' && byok.model ? byok.model : 'ilmu-glm-5.3-flash';
 }
 
 document.getElementById('save')?.addEventListener('click', async () => {
-  const url = backendUrl.value.trim() || 'http://localhost:8787';
+  const url = backendUrl.value.trim() || 'http://20.239.187.104:8787';
+  const effectiveVoice = voiceCustom.value.trim()
+    ? 'ilmu:' + voiceCustom.value.trim()
+    : voiceSelect.value || 'ilmu:voice_1';
   await chrome.storage.local.set({
     backendUrl: url,
+    voiceURI: effectiveVoice,
     byok: {
       enabled: byokEnabled.checked,
       apiKey: byokKey.value.trim(),
       baseUrl: byokUrl.value.trim() || 'https://api.ilmu.ai/v1',
       model: byokModel.value.trim() || 'ilmu-glm-5.3-flash'
     },
-    voiceURI: voiceSelect.value,
     inkColor: inkColor.value,
     fadeOpacity: Number(fade.value),
     fixtureMode: fixture.checked,
