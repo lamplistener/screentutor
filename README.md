@@ -30,7 +30,7 @@ One deliberate trick under the hood: **the model never outputs pixel coordinates
 
 ## Install
 
-Install from the Chrome Web Store (link coming), or run it from source:
+Full Video Guide on Installation : https://youtu.be/8IdOdv4rVxc
 
 ```bash
 git clone https://github.com/lamplistener/screentutor
