@@ -389,17 +389,19 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
       const msg = TtsSpeak.safeParse(raw);
       if (!msg.success) return false;
       getBackendUrl().then(async (proxyUrl) => {
+        const voicePref = await chrome.storage.local.get('voiceURI').then((v) => (typeof v.voiceURI === 'string' ? v.voiceURI : ''));
+        const ilmuVoice = voicePref.startsWith('ilmu:') ? voicePref.slice(5) : undefined;
         const alive = await proxyAlive(proxyUrl).catch(() => false);
         const stored = await chrome.storage.local.get(['byok']);
         const cfg = stored.byok as { enabled?: boolean; apiKey?: string; baseUrl?: string; model?: string; ttsModel?: string; ttsVoice?: string } | undefined;
         if (!alive && cfg?.enabled === true && cfg.apiKey) {
           const { ttsDirect } = await import('../shared/direct');
-          return ttsDirect({ enabled: true, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl || 'https://api.ilmu.ai/v1', model: cfg.model || 'ilmu-glm-5.3-flash', ttsModel: cfg.ttsModel, ttsVoice: cfg.ttsVoice }, msg.data.text);
+          return ttsDirect({ enabled: true, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl || 'https://api.ilmu.ai/v1', model: cfg.model || 'ilmu-glm-5.3-flash', ttsModel: cfg.ttsModel, ttsVoice: ilmuVoice || cfg.ttsVoice }, msg.data.text);
         }
         return fetch(proxyUrl.replace(/\/+$/, '') + '/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: msg.data.text })
+          body: JSON.stringify({ text: msg.data.text, voice: ilmuVoice })
         }).then(async (r) => r.json().catch(() => ({ ok: false, error: 'bad proxy response' })));
       })
         .then(async (res) => {

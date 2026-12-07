@@ -126,7 +126,10 @@ export type LessonPlanMessage = z.infer<typeof LessonPlanMessage>;
 export const TtsSpeak = z.object({
   type: z.literal('TTS_SPEAK'),
   text: z.string().min(1).max(1200),
-  stepIndex: z.number().int().min(0)
+  stepIndex: z.number().int().min(0),
+  // 'ilmu:*' — the cloud voice id passed to the TTS endpoint; absent = the
+  // proxy/server default voice
+  voice: z.string().max(40).optional()
 });
 export const TtsReply = z.object({
   type: z.literal('TTS_REPLY'),
