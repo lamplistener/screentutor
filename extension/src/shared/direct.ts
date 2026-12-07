@@ -5,6 +5,7 @@
 // Moved here from server/src/prompt.ts + tospeech.ts so the proxy and the
 // extension share them (the proxy imports these too).
 import { LessonRequest, LessonStreamLine } from './schema';
+import { devLog } from '../content/devlog';
 
 // Re-exported prompt pieces live in prompt.ts (same folder).
 export { SYSTEM_PROMPT, NDJSON_FRAMING, VISUAL_KINDS } from './prompt';
@@ -53,6 +54,8 @@ export async function streamLessonDirect(
   let lid = 0;
   let doneSeen = false;
   let sent = 0;
+  let rawText = '';
+  let buffer = '';
 
   const emitValidLines = async (chunk: string): Promise<void> => {
     text += chunk;
@@ -103,7 +106,11 @@ export async function streamLessonDirect(
     }
   };
 
-  try {
+  /** One upstream run; reinforce=true appends the NDJSON framing (the
+   * zero-step retry, mirroring the hosted proxy). */
+  const run = async (reinforce: boolean): Promise<void> => {
+    text = '';
+    buffer = '';
     const upstream = await fetch(base + '/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.apiKey },
@@ -113,7 +120,7 @@ export async function streamLessonDirect(
         max_tokens: 4000,
         stream: true,
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT + '\n\n' + NDJSON_FRAMING },
+          { role: 'system', content: reinforce ? SYSTEM_PROMPT + '\n\n' + NDJSON_FRAMING : SYSTEM_PROMPT },
           { role: 'user', content: buildUserContent(request) }
         ]
       })
@@ -123,7 +130,6 @@ export async function streamLessonDirect(
       return;
     }
     const decoder = new TextDecoder();
-    let buffer = '';
     const reader = upstream.body.getReader();
     for (;;) {
       const { done, value } = await reader.read();
@@ -136,15 +142,27 @@ export async function streamLessonDirect(
         try {
           const evt = JSON.parse(payload);
           const delta = evt.choices && evt.choices[0] && evt.choices[0].delta;
-          if (delta && typeof delta.content === 'string') await emitValidLines(delta.content);
+          if (delta && typeof delta.content === 'string') { rawText += delta.content; await emitValidLines(delta.content); }
         } catch { /* partial SSE line */ }
       }
       buffer = buffer.slice(buffer.lastIndexOf('\n') + 1);
       if (doneSeen) break;
     }
     await emitValidLines('');
+  };
+
+  try {
+    await run(false);
+    if (sent === 0 && rawText.trim() && !doneSeen) {
+      // the model talked but produced zero schema-valid steps: an output
+      // format slip — the same ONE-retry recovery the hosted proxy has
+      await run(true);
+    }
     if (sent > 0) handlers.onDone();
-    else handlers.onError('Direct mode: the tutor returned no teachable steps. Try rephrasing.');
+    else {
+      const snippet = rawText.trim().slice(0, 120);
+      handlers.onError('Direct mode: the tutor returned no teachable steps.' + (snippet ? ' Reply started: "' + snippet + '"' : ''));
+    }
   } catch (err) {
     if (!doneSeen) handlers.onError('Direct mode: ' + String((err as Error).message || err).slice(0, 200));
   }
@@ -164,12 +182,15 @@ export async function ttsDirect(
     });
     if (!upstream.ok) {
       const detail = (await upstream.text()).slice(0, 200);
+      devLog('BYO TTS failed HTTP ' + upstream.status + ': ' + detail);
       return { ok: false, error: 'TTS upstream HTTP ' + upstream.status + ': ' + detail };
     }
     const buf = await upstream.arrayBuffer();
     return { ok: true, audioBase64: arrayBufferToBase64(buf), mimeType: 'audio/mpeg' };
   } catch (err) {
-    return { ok: false, error: String((err as Error).message || err).slice(0, 200) };
+    const msg = String((err as Error).message || err).slice(0, 200);
+    devLog('BYO TTS fetch failed: ' + msg + ' — is the host permission granted for the API base URL?');
+    return { ok: false, error: msg };
   }
 }
 
