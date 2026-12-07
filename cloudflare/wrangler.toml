@@ -1,0 +1,10 @@
+name = "screentutor-proxy"
+main = "worker.js"
+compatibility_date = "2024-12-01"
+
+[vars]
+LLM_BASE_URL = "https://api.ilmu.ai/v1"
+LLM_MODEL = "ilmu-glm-5.3-flash"
+TTS_MODEL = "ilmu-tts-v2.1"
+TTS_VOICE = "voice_1"
+# the API key is a SECRET: npx wrangler secret put LLM_API_KEY
