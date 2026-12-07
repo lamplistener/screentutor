@@ -20,7 +20,7 @@ interface Pt {
 
 export function drawPlaneVisual(
   ctx: { viewport: Viewport; ui: HTMLElement },
-  data: import('../../shared/schema').PlaneVisual,
+  data: import('../../../shared/schema').PlaneVisual,
   avoid: Rect | null,
   previous?: HTMLElement | null
 ): { card: HTMLElement; rect: Rect } | null {

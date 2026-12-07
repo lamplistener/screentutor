@@ -404,8 +404,9 @@ chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
           body: JSON.stringify({ text: msg.data.text, voice: ilmuVoice })
         }).then(async (r) => r.json().catch(() => ({ ok: false, error: 'bad proxy response' })));
       })
-        .then(async (res) => {
-          const data = await res.json().catch(() => ({ ok: false, error: 'bad proxy response' }));
+        .then(async (data) => {
+          // the proxy path above already parses its response; the direct
+          // path returns the parsed object too — data IS the reply
           sendResponse({
             type: 'TTS_REPLY', stepIndex: msg.data.stepIndex,
             ok: Boolean(data.ok), audioBase64: data.audioBase64,
